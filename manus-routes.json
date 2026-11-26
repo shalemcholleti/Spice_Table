@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"SpiceTable owner and kitchen console"},{"path":"/menu/:tenant_slug/:table_code/","title":"Table menu"},{"path":"/manus-routes.json","title":"Route manifest"}]}

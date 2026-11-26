@@ -1,0 +1,20 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#315846">
+  <meta name="description" content="SpiceTable keeps your dining room, guests and kitchen in sync.">
+  <title>SpiceTable · Restaurant service, in sync</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'brand/spice-mark.svg' %}">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+  <div id="app" aria-live="polite"><div class="boot-screen"><span class="brand-mark">S</span><p>Setting the table…</p></div></div>
+  <script>
+    window.SPICETABLE_CONFIG = {"tenantSlug": "{{ tenant_slug|escapejs }}", "tableCode": "{{ table_code|escapejs }}"};
+  </script>
+  <script src="{% static 'js/app.js' %}" defer></script>
+</body>
+</html>
