@@ -245,7 +245,7 @@
           ${active.length ? `<div class="ticket-list">${active.map(orderSummaryRow).join("")}</div>` : emptyState("No active orders", "New orders from table QR menus will appear here.", "orders")}
         </article>
         <aside class="overview-aside"><article class="surface kitchen-pulse"><div class="surface-heading"><div><span class="eyebrow">KITCHEN PULSE</span><h2>Where tickets are</h2></div><span class="pulse-badge"><i></i> Live</span></div><div class="pulse-steps">${["received", "preparing", "ready"].map((status) => { const count = orders.filter((order) => order.status === status).length; return `<div class="pulse-step"><span class="pulse-node ${statusClass(status)}"></span><span>${titleCase(status)}</span><strong>${count}</strong></div>`; }).join("")}</div><button class="button button-light full-width" data-action="navigate" data-route="kitchen">Go to kitchen screen ${icon("arrow", 16)}</button></article>
-          <article class="surface calls-panel"><div class="surface-heading"><div><span class="eyebrow">GUEST CARE</span><h2>Table requests</h2></div><span class="request-count">${calls.length}</span></div>${callCards.length ? `<div class="call-list">${callCards.map(callRow).join("")}</div>` : `<p class="quiet-copy">No one is waiting. Calls from the table menu will show up here.</p>`}</article></aside>
+          <article class="surface calls-panel"><div class="surface-heading"><div><span class="eyebrow">GUEST CARE</span><h2>Waiter calls</h2></div><span class="request-count">${calls.length}</span></div>${callCards.length ? `<div class="call-list">${callCards.map(callRow).join("")}</div>` : `<p class="quiet-copy">No one is waiting. Calls from the table menu will show up here.</p>`}</article></aside>
       </section>`;
   }
 
@@ -259,7 +259,9 @@
   }
 
   function callRow(call) {
-    return `<div class="call-row"><div class="call-table">${esc(call.table_code)}</div><div class="call-copy"><strong>${call.note ? esc(call.note) : "Waiter requested"}</strong><small>${ago(call.created_at)} · ${titleCase(call.status)}</small></div><button class="icon-button call-action" data-action="call-status" data-id="${call.id}" data-status="${call.status === "open" ? "acknowledged" : "resolved"}" title="${call.status === "open" ? "Acknowledge" : "Resolve"}">${icon(call.status === "open" ? "arrow" : "check", 15)}</button></div>`;
+    const isOpen = call.status === "open";
+    const actionLabel = isOpen ? "Waiter reached" : "Resolve";
+    return `<div class="call-row"><div class="call-table" aria-label="Table ${esc(call.table_code)}"><small>TABLE</small><strong>${esc(call.table_code)}</strong></div><div class="call-copy"><strong>${call.note ? esc(call.note) : "Waiter requested"}</strong><small>${ago(call.created_at)} · ${call.status === "acknowledged" ? "Waiter reached" : titleCase(call.status)}</small></div><button class="icon-button call-action" data-action="call-status" data-id="${call.id}" data-status="${isOpen ? "acknowledged" : "resolved"}" aria-label="${actionLabel} for table ${esc(call.table_code)}" title="${actionLabel}">${icon(isOpen ? "arrow" : "check", 15)}<span>${actionLabel}</span></button></div>`;
   }
 
   function renderOrders() {
@@ -423,10 +425,10 @@
     const cartItems = Object.entries(state.cart).map(([id, quantity]) => ({ item: allItems.find((item) => item.id === Number(id)), quantity })).filter((entry) => entry.item);
     const cartTotal = cartItems.reduce((sum, row) => sum + Number(row.item.price) * row.quantity, 0);
     app.innerHTML = `${guestHeader(business)}
-      <main class="guest-main"><section class="guest-hero"><div class="guest-hero-copy"><span class="eyebrow"><i></i> A TABLE MENU, MADE SIMPLE</span><h1>Good food.<br><em>One simple order.</em></h1><p>Take your time. Your table is already set — order whenever you're ready.</p><div class="guest-hero-meta"><span>${icon("clock", 16)} About ${business.prep_minutes} min preparation</span><span>${icon("wifi", 17)} Wi-Fi after your first order</span></div></div><div class="guest-hero-art"><div class="hero-art-sun"></div><div class="hero-art-plate"><div class="hero-art-food"><i></i><i></i><i></i><i></i><b></b></div></div><div class="hero-art-leaf leaf-one"></div><div class="hero-art-leaf leaf-two"></div><span class="hero-art-label">from the<br>kitchen</span></div></section>
+      <main class="guest-main"><section class="guest-hero"><div class="guest-hero-copy"><span class="eyebrow"><i></i> A TABLE MENU, MADE SIMPLE</span><h1>Good food.<br><em>All in one order.</em></h1><p>Add as many dishes as you like. Place one order when you're ready, and we'll send the whole bag to the kitchen together.</p><div class="guest-hero-meta"><span>${icon("clock", 16)} About ${business.prep_minutes} min preparation</span><span>${icon("wifi", 17)} Wi-Fi after your first order</span></div></div><div class="guest-hero-art"><div class="hero-art-sun"></div><div class="hero-art-plate"><div class="hero-art-food"><i></i><i></i><i></i><i></i><b></b></div></div><div class="hero-art-leaf leaf-one"></div><div class="hero-art-leaf leaf-two"></div><span class="hero-art-label">from the<br>kitchen</span></div></section>
       <section class="guest-section-head"><div><span class="eyebrow">MADE HERE, JUST FOR YOU</span><h2>Choose what sounds good.</h2></div><span class="guest-menu-count">${allItems.length} things to enjoy</span></section>
       <nav class="guest-categories" aria-label="Menu categories">${catNames.map((category) => `<button class="guest-category ${state.category === category ? "selected" : ""}" data-action="guest-category" data-category="${esc(category)}">${esc(category)}</button>`).join("")}</nav>
-      <div class="guest-layout"><section class="guest-menu-list">${filteredCategories.length ? filteredCategories.map((category) => `<section class="guest-category-section"><div class="guest-category-heading"><span class="eyebrow">${esc(category.name).toUpperCase()}</span><span>${category.items.length} dishes</span></div><div class="guest-dishes">${category.items.map((item, index) => guestDish(item, index)).join("")}</div></section>`).join("") : `<div class="surface menu-empty-state">The kitchen is adding to this menu. Please check back shortly.</div>`}</section>
+      <div class="guest-layout"><section class="guest-menu-list" id="guest-menu-list">${filteredCategories.length ? filteredCategories.map((category) => `<section class="guest-category-section"><div class="guest-category-heading"><span class="eyebrow">${esc(category.name).toUpperCase()}</span><span>${category.items.length} dishes</span></div><div class="guest-dishes">${category.items.map((item, index) => guestDish(item, index)).join("")}</div></section>`).join("") : `<div class="surface menu-empty-state">The kitchen is adding to this menu. Please check back shortly.</div>`}</section>
         <aside class="cart-aside" id="cart-section">${state.guest.currentOrder ? placedOrderCard(state.guest.currentOrder) : guestCartCard(cartItems, cartTotal)}</aside>
       </div>
       <footer class="guest-footer"><span>Prepared with care at ${esc(business.name)}</span><span>${logo()}</span><span>Powered by SpiceTable</span></footer></main>
@@ -444,11 +446,11 @@
     const sgst = Math.round((gst - cgst) * 100) / 100;
     const receipt = `<div class="cart-estimate"><span>Subtotal</span><span>${money(total)}</span></div><div class="cart-estimate cart-tax"><span>GST · ${Number(state.guestMenu.business.gst_rate).toFixed(2).replace(/\.00$/, "")} %</span><span>${money(cgst + sgst)}</span></div>`;
     return `<div class="surface guest-cart-card"><div class="cart-card-top"><div><span class="eyebrow">YOUR TABLE · ${esc(state.guest.tableCode)}</span><h2>Your bag <span>${items.reduce((sum, row) => sum + row.quantity, 0)}</span></h2></div><span class="cart-bag-icon">${icon("bag", 21)}</span></div>
-      ${items.length ? `<div class="cart-items">${items.map(({ item, quantity }) => `<div class="cart-item"><div><strong>${esc(item.name)}</strong><span>${money(item.price)} each</span></div><div class="quantity-control"><button data-action="cart-qty" data-id="${item.id}" data-change="-1" aria-label="Remove one ${esc(item.name)}">−</button><b>${quantity}</b><button data-action="cart-qty" data-id="${item.id}" data-change="1" aria-label="Add one ${esc(item.name)}">+</button></div><strong class="cart-line-price">${money(item.price * quantity)}</strong></div>`).join("")}</div>
+      ${items.length ? `<p class="cart-guidance">Add several dishes to your bag; they’re sent together only when you place the order.</p><div class="cart-items">${items.map(({ item, quantity }) => `<div class="cart-item"><div><strong>${esc(item.name)}</strong><span>${money(item.price)} each</span></div><div class="quantity-control"><button data-action="cart-qty" data-id="${item.id}" data-change="-1" aria-label="Remove one ${esc(item.name)}">−</button><b>${quantity}</b><button data-action="cart-qty" data-id="${item.id}" data-change="1" aria-label="Add one ${esc(item.name)}">+</button></div><strong class="cart-line-price">${money(item.price * quantity)}</strong></div>`).join("")}</div>
       <label class="guest-note-label">A note for the kitchen <textarea id="guest-note" placeholder="Allergies or a little less chilli…" maxlength="280">${esc(state.guest.notes)}</textarea></label>
       <div class="cart-receipt-summary">${receipt}<div class="cart-total-line"><strong>Estimated total</strong><strong>${money(total + cgst + sgst)}</strong></div><small>Final bill includes the business's configured GST.</small></div>
-      <button class="button button-primary full-width checkout-button" data-action="place-order">Place order · ${money(total + cgst + sgst)} ${icon("arrow", 17)}</button><p class="cart-footnote">No payment is taken now. After service, request your final invoice to choose cash or UPI QR.</p>`
-      : `<div class="cart-empty"><span class="cart-empty-icon">${icon("bag", 23)}</span><strong>Your table, your pace.</strong><p>Add something lovely from the menu and we'll collect it here.</p></div><div class="cart-zero-total"><span>Subtotal</span><strong>${money(0)}</strong></div><button class="button button-disabled full-width" disabled>Add a dish to continue</button><p class="cart-footnote">The final bill shows the configured GST split.</p>`}</div>`;
+      <button class="button button-outline full-width continue-shopping" data-action="continue-shopping">Continue browsing to add more dishes</button><button class="button button-primary full-width checkout-button" data-action="place-order">Place order · ${money(total + cgst + sgst)} ${icon("arrow", 17)}</button><p class="cart-footnote">Your dishes go together in one order. Nothing is sent until you tap Place order; no payment is taken now.</p>`
+      : `<div class="cart-empty"><span class="cart-empty-icon">${icon("bag", 23)}</span><strong>Your table, your pace.</strong><p>Choose one or more dishes from the menu and we’ll collect them here before you place the order.</p></div><div class="cart-zero-total"><span>Subtotal</span><strong>${money(0)}</strong></div><button class="button button-disabled full-width" disabled>Add dishes to continue</button><p class="cart-footnote">The final bill shows the configured GST split.</p>`}</div>`;
   }
 
   function placedOrderCard(order) {
@@ -551,6 +553,8 @@
     } else if (action === "scroll-cart") {
       event.preventDefault();
       scrollToCart();
+    } else if (action === "continue-shopping") {
+      scrollToMenu();
     } else if (action === "place-order") {
       await placeOrder(button);
     } else if (action === "pay-method") {
@@ -644,6 +648,13 @@
     });
   }
 
+  function scrollToMenu() {
+    window.requestAnimationFrame(() => {
+      const menu = document.getElementById("guest-menu-list");
+      if (menu) menu.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
   async function updateOrder(id, status) {
     try {
       await api(`/api/orders/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "PATCH", body: { status } });
@@ -656,7 +667,7 @@
     try {
       await api(`/api/waiter-calls/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "PATCH", body: { status } });
       await loadOwnerData();
-      toast(status === "resolved" ? "Guest request resolved." : "Team has acknowledged the call.");
+      toast(status === "resolved" ? "Guest request resolved." : "Waiter reached the guest.");
     } catch (error) { toast(error.message, "error"); }
   }
 

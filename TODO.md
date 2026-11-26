@@ -5,6 +5,7 @@
 - “there should a qr on each table”
 - “the user scan then the menu pops up”
 - “user select items and place order”
+- “the user select the food items and then should select place order.” Guests can add multiple dishes, continue browsing, adjust quantities, and submit the complete bag together with one deliberate “Place order”; nothing is sent to the kitchen earlier.
 - Each business has table-specific menu links and QR codes; each menu and order is scoped to the selected business/table.
 - Public business, menu, and state responses do not disclose the Wi-Fi password before ordering; a successful order response reveals it.
 
@@ -16,7 +17,10 @@
 ## [COMPLETE] Waiter calls and Wi-Fi access
 - “the user can get wifi password after palcing an order”
 - “also a option for calling waiter if anything required”
+- “the screen should have waiter reached button in waiter calls section”
+- “in waiter calls section it should from which table the coustmer called”
 - Waiter calls are saved with the originating business and table and shown on the owner panel.
+- The owner’s Waiter calls section displays the source table, an explicit “Waiter reached” action for open calls, and a follow-up Resolve action after acknowledgement.
 
 ## [COMPLETE] Owner Tables occupancy and table-specific service requests
 - In the Owner’s view, “change the Tables & QR codes to Tables where it should show which table is occuiped, empty”.

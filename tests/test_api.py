@@ -28,6 +28,19 @@ class OrderingApiTests(TestCase):
         self.assertEqual(body["wifi_password"], self.business.wifi_password)
         self.assertEqual(order["status"], "received")
 
+    def test_multiple_menu_items_are_submitted_together_in_one_order(self):
+        items = list(self.business.menu_items.filter(is_available=True).order_by("id")[:2])
+        self.assertEqual(len(items), 2)
+        response = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T01", "items": [{"item_id": item.id, "quantity": index + 1} for index, item in enumerate(items)],
+        })
+        self.assertEqual(response.status_code, 201)
+        order = response.json()["order"]
+        self.assertEqual(len(order["lines"]), 2)
+        self.assertEqual({line["name"] for line in order["lines"]}, {item.name for item in items})
+        expected_subtotal = sum(item.price * (index + 1) for index, item in enumerate(items))
+        self.assertEqual(order["subtotal"], float(expected_subtotal))
+
     def test_cross_business_item_cannot_be_ordered_for_another_business(self):
         item = self.other.menu_items.filter(is_available=True).first()
         previous_count = Order.objects.filter(business=self.business).count()
@@ -145,6 +158,19 @@ class OrderingApiTests(TestCase):
         self.assertEqual(response.json()["call"]["status"], "open")
         other_state = self.client.get(f"/api/state/{self.other.slug}/").json()
         self.assertNotIn("Water, please", [call["note"] for call in other_state["calls"]])
+
+    def test_waiter_call_can_be_marked_reached_then_resolved(self):
+        created = self.post(f"/api/waiter-calls/{self.business.slug}/", {
+            "table_code": "T06", "note": "Water, please",
+        }).json()["call"]
+        reached = self.client.patch(f"/api/waiter-calls/{self.business.slug}/{created['id']}/",
+                                    data=json.dumps({"status": "acknowledged"}), content_type="application/json")
+        self.assertEqual(reached.status_code, 200)
+        self.assertEqual(reached.json()["call"]["status"], "acknowledged")
+        resolved = self.client.patch(f"/api/waiter-calls/{self.business.slug}/{created['id']}/",
+                                     data=json.dumps({"status": "resolved"}), content_type="application/json")
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(resolved.json()["call"]["status"], "resolved")
 
     def test_business_menu_and_state_apis_do_not_expose_wifi_before_order(self):
         for path in ("/api/tenants/", f"/api/menu/{self.business.slug}/", f"/api/state/{self.business.slug}/"):
