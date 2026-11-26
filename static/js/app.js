@@ -129,10 +129,13 @@
   }
 
   async function ownerRefresh() {
-    if (state.business && ["overview", "orders", "kitchen"].includes(state.route) && !state.refreshBusy && !app.classList.contains("guest-mode")) {
+    if (state.business && !state.refreshBusy && !app.classList.contains("guest-mode")) {
       state.refreshBusy = true;
       try {
-        state.data = await api(`/api/state/${encodeURIComponent(state.business.slug)}/`);
+        const previousOrders = state.data?.orders || [];
+        const nextData = await api(`/api/state/${encodeURIComponent(state.business.slug)}/`);
+        notifyOwnerPayments(previousOrders, nextData.orders || []);
+        state.data = nextData;
         state.business = state.data.business;
         renderOwner();
       } catch (_) {
@@ -141,6 +144,20 @@
         state.refreshBusy = false;
       }
     }
+  }
+
+  function notifyOwnerPayments(previousOrders, nextOrders) {
+    const previous = new Map(previousOrders.map((order) => [order.id, order.payment_status]));
+    const updates = [];
+    nextOrders.forEach((order) => {
+      const oldStatus = previous.get(order.id);
+      if (order.payment_status === "reported" && oldStatus !== "reported" && oldStatus !== "paid") {
+        updates.push(`Payment reported at ${order.table_code} · verify ${order.number}`);
+      } else if (order.payment_status === "paid" && oldStatus !== "paid") {
+        updates.push(`Payment confirmed at ${order.table_code} · ${order.number}`);
+      }
+    });
+    if (updates.length) toast(updates.slice(0, 2).join(" · "));
   }
 
   function emptyBusinessForm() {
@@ -167,13 +184,13 @@
   const navItems = [
     ["overview", "Overview", "overview"], ["orders", "Live orders", "orders"],
     ["kitchen", "Kitchen screen", "kitchen"], ["menu", "Menu", "menu"],
-    ["tables", "Tables & QR", "tables"], ["settings", "Business settings", "settings"],
+    ["tables", "Tables", "tables"], ["settings", "Business settings", "settings"],
   ];
 
   function renderOwner() {
     if (!state.data || !state.business) return;
     app.className = "owner-mode";
-    const pageTitle = { overview: "The service desk", orders: "Orders in motion", kitchen: "Kitchen screen", menu: "Menu studio", tables: "Tables & QR codes", settings: "Business settings" }[state.route] || "The service desk";
+    const pageTitle = { overview: "The service desk", orders: "Orders in motion", kitchen: "Kitchen screen", menu: "Menu studio", tables: "Tables", settings: "Business settings" }[state.route] || "The service desk";
     const businessOptions = state.businesses.map((business) => `<option value="${esc(business.slug)}" ${business.slug === state.business.slug ? "selected" : ""}>${esc(business.name)}</option>`).join("");
     app.innerHTML = `
       <aside class="sidebar">
@@ -248,10 +265,24 @@
   function renderOrders() {
     const orders = state.data.orders;
     const active = orders.filter((order) => order.status !== "cancelled");
-    const rows = active.map((order) => `<article class="order-card surface"><div class="order-card-head"><div><span class="table-tag">${esc(order.table_code)}</span><strong>${esc(order.number)}</strong></div><span class="status-pill ${statusClass(order.status)}">${titleCase(order.status)}</span></div><div class="order-card-items">${order.lines.map((line) => `<div><span>${line.quantity} × ${esc(line.name)}</span><strong>${money(line.line_total)}</strong></div>`).join("")}</div><div class="order-card-meta"><span>${icon("clock", 15)} ${ago(order.created_at)}</span><span>${icon("receipt", 15)} ${money(order.total)} incl. GST</span><span class="payment-tag">${order.payment_method === "not_selected" ? "Payment not selected" : `${titleCase(order.payment_method)} · ${titleCase(order.payment_status)}`}</span></div><div class="order-card-footer"><small>Guest wait estimate <strong>${order.status === "ready" || order.status === "served" ? "Ready" : `${order.remaining_minutes} min`}</strong></small>${order.status === "served" ? `<span class="served-note">Served</span>` : order.status === "ready" ? `<button class="button button-small button-outline" data-action="advance-order" data-id="${order.id}" data-status="served">Mark served ${icon("check", 15)}</button>` : `<button class="button button-small button-primary" data-action="advance-order" data-id="${order.id}" data-status="${order.status === "received" ? "preparing" : "ready"}">${order.status === "received" ? "Start preparing" : "Mark ready"} ${icon("arrow", 15)}</button>`}</div></article>`).join("");
+    const rows = active.map((order) => {
+      const kitchenAction = order.status === "served" ? `<span class="served-note">Served to guest</span>`
+        : order.status === "ready" ? `<button class="button button-small button-outline" data-action="advance-order" data-id="${order.id}" data-status="served">Mark served ${icon("check", 15)}</button>`
+        : `<button class="button button-small button-primary" data-action="advance-order" data-id="${order.id}" data-status="${order.status === "received" ? "preparing" : "ready"}">${order.status === "received" ? "Start preparing" : "Mark ready"} ${icon("arrow", 15)}</button>`;
+      return `<article class="order-card surface"><div class="order-card-head"><div><span class="table-tag">${esc(order.table_code)}</span><strong>${esc(order.number)}</strong></div><span class="status-pill ${statusClass(order.status)}">${titleCase(order.status)}</span></div><div class="order-card-items">${order.lines.map((line) => `<div><span>${line.quantity} × ${esc(line.name)}</span><strong>${money(line.line_total)}</strong></div>`).join("")}</div><div class="order-card-meta"><span>${icon("clock", 15)} ${ago(order.created_at)}</span><span>${icon("receipt", 15)} ${money(order.total)} incl. GST</span><span class="payment-tag">${order.payment_method === "not_selected" ? "Payment not selected" : `${titleCase(order.payment_method)} · ${titleCase(order.payment_status)}`}</span></div><div class="order-card-footer"><small>Guest wait estimate <strong>${["ready", "served"].includes(order.status) ? titleCase(order.status) : `${order.remaining_minutes} min`}</strong></small>${kitchenAction}</div>${ownerPaymentControl(order)}</article>`;
+    }).join("");
     return `${pageHeading("ORDER MANAGEMENT", "Orders in motion.", "A single view of what guests ordered, what the kitchen is making, and what is ready.", `<button class="button button-outline" data-action="open-guest">${icon("eye", 16)} Guest menu</button>`)}
       <div class="section-toolbar"><div class="filter-tabs"><button class="filter-tab is-selected">All tickets <b>${active.length}</b></button><button class="filter-tab" data-action="filter-orders" data-filter="received">New <b>${orders.filter((o) => o.status === "received").length}</b></button><button class="filter-tab" data-action="filter-orders" data-filter="preparing">Preparing</button><button class="filter-tab" data-action="filter-orders" data-filter="ready">Ready</button></div><span class="sync-caption"><i></i> Updates automatically</span></div>
       <div class="orders-grid">${rows || emptyState("No tickets yet", "Guest orders will appear as soon as a table sends one.", "tables")}</div>`;
+  }
+
+  function ownerPaymentControl(order) {
+    if (!order.invoice_issued) return "";
+    if (order.payment_status === "paid") return `<div class="owner-payment-state is-paid"><strong>Payment confirmed</strong><span>${titleCase(order.payment_method)} · ${money(order.total)}</span></div>`;
+    if (order.payment_status === "due") return `<div class="owner-payment-state"><span>Cash due · confirm after receiving payment.</span><button class="button button-small button-outline" data-action="confirm-payment" data-id="${order.id}">Confirm cash received</button></div>`;
+    if (order.payment_status === "reported") return `<div class="owner-payment-state needs-check"><span>Guest reported UPI payment · verify the transaction before confirming.</span><button class="button button-small button-primary" data-action="confirm-payment" data-id="${order.id}">Verify & mark paid</button></div>`;
+    if (order.payment_status === "pending") return `<div class="owner-payment-state"><span>UPI selected · waiting for the guest’s payment report.</span></div>`;
+    return `<div class="owner-payment-state"><span>Final invoice issued · awaiting payment choice.</span></div>`;
   }
 
   function renderKitchen() {
@@ -281,9 +312,11 @@
   }
 
   function renderTables() {
-    const tables = (state.business.tables || []).filter((table) => table.is_active);
-    return `${pageHeading("TABLE SERVICE", "One QR. Your whole menu.", "Every table gets its own link and scannable QR. Guests land on the right menu, already seated at the right table.", `<button class="button button-primary" data-action="add-table">${icon("plus", 16)} Add a table</button>`)}
-      <div class="qr-intro"><div class="qr-intro-mark">${icon("qr", 26)}</div><div><strong>Print once, update whenever.</strong><p>Menu, pricing and availability update across all table QRs without reprinting.</p></div><span class="qr-table-count">${tables.length} active tables</span></div>
+    const tables = state.data.tables || [];
+    const occupied = tables.filter((table) => table.occupancy === "occupied").length;
+    const openRequests = tables.reduce((total, table) => total + table.waiter_calls.length, 0);
+    return `${pageHeading("TABLE SERVICE", "Every table, at a glance.", "See which tables are empty or occupied, how each order is progressing, and exactly where a guest needs help.", `<button class="button button-primary" data-action="add-table">${icon("plus", 16)} Add a table</button>`)}
+      <div class="qr-intro"><div class="qr-intro-mark">${icon("qr", 26)}</div><div><strong>${occupied} occupied · ${tables.length - occupied} empty</strong><p>Each table keeps its own scannable menu QR; occupancy and waiter requests update with the live order state.</p></div><span class="qr-table-count">${openRequests} waiter ${openRequests === 1 ? "request" : "requests"}</span></div>
       <div class="table-grid">${tables.map((table, index) => tableCard(table, index)).join("")}</div>`;
   }
 
@@ -291,14 +324,29 @@
     const path = `/menu/${encodeURIComponent(state.business.slug)}/${encodeURIComponent(table.code)}/`;
     const menuUrl = new URL(path, window.location.origin).toString();
     const qr = `/api/qr/${encodeURIComponent(state.business.slug)}/${encodeURIComponent(table.code)}/?url=${encodeURIComponent(menuUrl)}`;
-    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span><span class="table-active"><i></i> Active</span></div><a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
+    const order = table.current_order;
+    const occupied = table.occupancy === "occupied";
+    const orderState = !order ? (occupied ? "Guest needs assistance" : "No active order")
+      : ["received", "preparing"].includes(order.status) ? `${titleCase(order.status)} · about ${order.remaining_minutes} min`
+      : order.status === "ready" ? "Food ready · awaiting delivery"
+      : order.invoice_issued ? "Food served · final bill issued" : "Food served · guest dining";
+    const requests = table.waiter_calls.length ? `<div class="table-waiter-requests"><strong>${table.waiter_calls.length} waiter ${table.waiter_calls.length === 1 ? "request" : "requests"}</strong>${table.waiter_calls.map((call) => `<span>${call.note ? esc(call.note) : "Assistance requested"} · ${titleCase(call.status)}</span>`).join("")}</div>` : "";
+    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span><span class="occupancy-pill ${occupied ? "occupied" : "empty"}"><i></i>${occupied ? "Occupied" : "Empty"}</span></div><div class="table-order-state"><strong>${order ? esc(order.number) : occupied ? "Guest at table" : "Ready for guests"}</strong><span>${esc(orderState)}</span></div>${requests}<a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
   }
 
   function renderSettings() {
     const business = state.business;
     return `${pageHeading("BUSINESS PROFILE", "Small details, smoother service.", "Set the information guests see at checkout and the settings used for this demo workspace.")}
-      <div class="settings-grid"><form id="settings-form" class="surface settings-card"><div class="surface-heading"><div><span class="eyebrow">YOUR RESTAURANT</span><h2>Business details</h2></div><span class="settings-icon">${icon("settings", 20)}</span></div><label>Business name<input name="name" maxlength="120" value="${esc(business.name)}" required></label><label>Neighbourhood and city<input name="location" maxlength="120" value="${esc(business.location)}" placeholder="Neighbourhood · City"></label><label>GSTIN<input name="gstin" maxlength="20" value="${esc(business.gstin)}" placeholder="GST registration number"></label><div class="field-row"><label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="${esc(business.gst_rate)}" required></label><label>Typical prep (min)<input name="prep_minutes" type="number" min="5" max="120" value="${esc(business.prep_minutes)}" required></label></div><label>Guest Wi-Fi password<input name="wifi_password" maxlength="120" value="${esc(business.wifi_password)}" placeholder="Shared after placing an order"></label><div class="settings-footer"><p>Tax rate is configurable for this demo. Confirm applicable GST and invoice treatment for your business before use.</p><button class="button button-primary" type="submit">Save settings ${icon("check", 15)}</button></div></form>
-        <aside class="settings-side"><article class="surface integration-card"><span class="integration-status">DEMO MODE</span><div class="integration-icon">${icon("receipt", 22)}</div><h3>Cash & online payment choices</h3><p>Cash is marked due at the counter. Online shows a pending state only; no payment gateway is connected, so nothing is charged.</p><span class="integration-footnote">Connect and test a provider before taking live payments.</span></article><article class="surface workspace-card"><span class="eyebrow">WORKSPACE ISOLATION</span><h3>${esc(business.name)}</h3><p>This demo keeps menu, orders, tables and service calls scoped to the selected business.</p><button class="text-button" data-action="new-business">Add another demo business ${icon("arrow", 14)}</button></article></aside>
+      <div class="settings-grid"><form id="settings-form" class="surface settings-card"><div class="surface-heading"><div><span class="eyebrow">YOUR RESTAURANT</span><h2>Business details</h2></div><span class="settings-icon">${icon("settings", 20)}</span></div>
+        <label>Business name<input name="name" maxlength="120" value="${esc(business.name)}" required></label>
+        <label>Neighbourhood and city<input name="location" maxlength="120" value="${esc(business.location)}" placeholder="Neighbourhood · City"></label>
+        <label>GSTIN<input name="gstin" maxlength="20" value="${esc(business.gstin)}" placeholder="GST registration number"></label>
+        <label>UPI ID (VPA) for the invoice QR<input name="upi_vpa" maxlength="255" value="${esc(business.upi_vpa)}" placeholder="restaurant@bank" autocomplete="off" spellcheck="false"></label>
+        <small class="settings-help">Sample IDs ending in .invalid are not payable. Replace with your own merchant UPI ID before accepting payments.</small>
+        <div class="field-row"><label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="${esc(business.gst_rate)}" required></label><label>Typical prep (min)<input name="prep_minutes" type="number" min="5" max="120" value="${esc(business.prep_minutes)}" required></label></div>
+        <label>Guest Wi-Fi password<input name="wifi_password" maxlength="120" value="${esc(business.wifi_password)}" placeholder="Shared after placing an order"></label>
+        <div class="settings-footer"><p>Tax rate is configurable for this demo. Confirm applicable GST and invoice treatment for your business before use.</p><button class="button button-primary" type="submit">Save settings ${icon("check", 15)}</button></div></form>
+        <aside class="settings-side"><article class="surface integration-card"><span class="integration-status">DEMO MODE</span><div class="integration-icon">${icon("receipt", 22)}</div><h3>UPI QR + staff verification</h3><p>The QR uses this business’s VPA. Guests report a payment; the owner must verify it and mark it paid. The seeded .invalid QR cannot transfer funds.</p><span class="integration-footnote">Automatic payment confirmation needs a provider integration and signed webhook.</span></article><article class="surface workspace-card"><span class="eyebrow">WORKSPACE ISOLATION</span><h3>${esc(business.name)}</h3><p>This demo keeps menu, orders, tables and service calls scoped to the selected business.</p><button class="text-button" data-action="new-business">Add another demo business ${icon("arrow", 14)}</button></article></aside>
       </div>`;
   }
 
@@ -309,7 +357,17 @@
       const table = data.business.tables.find((item) => item.code.toUpperCase() === String(tableCode).toUpperCase());
       if (!table) throw new Error("That table link is not active.");
       state.guestMenu = data;
-      state.guest = { slug, tableCode: table.code, currentOrder: null, remainingSeconds: 0, syncTime: Date.now(), waiterSent: false, notes: "" };
+      state.guest = { slug, tableCode: table.code, currentOrder: null, savedOrderId: null, orderStorageKey: `spicetable-order:${slug}:${table.code}`, remainingSeconds: 0, syncTime: Date.now(), waiterSent: false, notes: "" };
+      try {
+        const savedOrder = JSON.parse(sessionStorage.getItem(state.guest.orderStorageKey) || "null");
+        if (savedOrder?.id) {
+          state.guest.savedOrderId = Number(savedOrder.id);
+          state.guest.wifiPassword = String(savedOrder.wifi_password || "");
+          await refreshGuestOrder();
+        }
+      } catch (_) {
+        sessionStorage.removeItem(state.guest.orderStorageKey);
+      }
       renderGuest();
       window.setInterval(guestTick, 1000);
       window.setInterval(refreshGuestOrder, 8000);
@@ -324,18 +382,30 @@
   }
 
   function guestTick() {
-    if (!state.guestMenu || !state.guest) return;
-    if (state.guest.currentOrder && !app.classList.contains("owner-mode")) renderGuest();
+    const order = state.guest?.currentOrder;
+    if (!order || app.classList.contains("owner-mode") || ["ready", "served"].includes(order.status)) return;
+    const eta = app.querySelector("[data-guest-eta]");
+    if (eta) eta.textContent = `About ${Math.ceil(guestRemaining() / 60)} min to go`;
   }
 
   async function refreshGuestOrder() {
-    if (!state.guest?.currentOrder) return;
+    const orderId = state.guest?.currentOrder?.id || state.guest?.savedOrderId;
+    if (!orderId) return;
     try {
-      const { order } = await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${state.guest.currentOrder.id}/`);
+      const { order } = await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${orderId}/`);
+      if (order.table_code !== state.guest.tableCode) {
+        sessionStorage.removeItem(state.guest.orderStorageKey);
+        state.guest.savedOrderId = null;
+        return;
+      }
+      const previous = state.guest.currentOrder;
+      const stateChanged = !previous || ["status", "payment_method", "payment_status", "invoice_issued", "invoice_number", "feedback_submitted", "business_upi_configured", "payment_qr_demo"].some((key) => previous[key] !== order[key]);
       state.guest.currentOrder = order;
+      state.guest.savedOrderId = order.id;
       state.guest.remainingSeconds = order.remaining_minutes * 60;
       state.guest.syncTime = Date.now();
-      renderGuest();
+      if (stateChanged) renderGuest();
+      else guestTick();
     } catch (_) { /* Keep the last known kitchen update if the network briefly blips. */ }
   }
 
@@ -377,7 +447,7 @@
       ${items.length ? `<div class="cart-items">${items.map(({ item, quantity }) => `<div class="cart-item"><div><strong>${esc(item.name)}</strong><span>${money(item.price)} each</span></div><div class="quantity-control"><button data-action="cart-qty" data-id="${item.id}" data-change="-1" aria-label="Remove one ${esc(item.name)}">−</button><b>${quantity}</b><button data-action="cart-qty" data-id="${item.id}" data-change="1" aria-label="Add one ${esc(item.name)}">+</button></div><strong class="cart-line-price">${money(item.price * quantity)}</strong></div>`).join("")}</div>
       <label class="guest-note-label">A note for the kitchen <textarea id="guest-note" placeholder="Allergies or a little less chilli…" maxlength="280">${esc(state.guest.notes)}</textarea></label>
       <div class="cart-receipt-summary">${receipt}<div class="cart-total-line"><strong>Estimated total</strong><strong>${money(total + cgst + sgst)}</strong></div><small>Final bill includes the business's configured GST.</small></div>
-      <button class="button button-primary full-width checkout-button" data-action="place-order">Place order · ${money(total + cgst + sgst)} ${icon("arrow", 17)}</button><p class="cart-footnote">No payment is taken now. Choose cash or online after your bill is ready.</p>`
+      <button class="button button-primary full-width checkout-button" data-action="place-order">Place order · ${money(total + cgst + sgst)} ${icon("arrow", 17)}</button><p class="cart-footnote">No payment is taken now. After service, request your final invoice to choose cash or UPI QR.</p>`
       : `<div class="cart-empty"><span class="cart-empty-icon">${icon("bag", 23)}</span><strong>Your table, your pace.</strong><p>Add something lovely from the menu and we'll collect it here.</p></div><div class="cart-zero-total"><span>Subtotal</span><strong>${money(0)}</strong></div><button class="button button-disabled full-width" disabled>Add a dish to continue</button><p class="cart-footnote">The final bill shows the configured GST split.</p>`}</div>`;
   }
 
@@ -385,14 +455,34 @@
     const remaining = guestRemaining();
     const mins = Math.ceil(remaining / 60);
     const steps = ["received", "preparing", "ready"];
-    const activeIndex = Math.max(0, steps.indexOf(order.status));
+    const activeIndex = order.status === "served" ? steps.length : Math.max(0, steps.indexOf(order.status));
     const receiptRows = `<div class="receipt-line"><span>Subtotal</span><span>${money(order.subtotal)}</span></div><div class="receipt-line"><span>CGST · ${(Number(order.gst_rate) / 2).toFixed(2)}%</span><span>${money(order.cgst)}</span></div><div class="receipt-line"><span>SGST · ${(Number(order.gst_rate) / 2).toFixed(2)}%</span><span>${money(order.sgst)}</span></div>`;
-    return `<div class="surface placed-order-card"><div class="placed-order-head"><span class="eyebrow">ORDER SENT TO THE KITCHEN</span><span class="placed-check">${icon("check", 18)}</span></div><h2>Thank you. We're on it.</h2><div class="placed-number"><span>${esc(order.number)}</span><span>${esc(order.table_code)}</span></div>
-      <div class="live-tracker"><div class="live-tracker-heading"><div><span class="eyebrow">LIVE PREPARATION</span><strong>${order.status === "ready" || order.status === "served" ? "Your order is ready" : `About ${mins} min to go`}</strong></div><span class="tracker-icon">${icon(order.status === "ready" || order.status === "served" ? "check" : "clock", 20)}</span></div><div class="tracker-bar">${steps.map((step, index) => `<span class="tracker-step ${index <= activeIndex ? "completed" : ""} ${step === order.status ? "current" : ""}"><i></i><small>${step === "received" ? "Received" : titleCase(step)}</small></span>`).join("")}</div><p>${order.status === "ready" || order.status === "served" ? "The kitchen has called your order. Enjoy." : `Estimate is refreshed as the kitchen updates your ticket. Last checked ${timestamp(state.guest.syncTime)}.`}</p></div>
-      <div class="receipt-details"><div class="receipt-detail-heading">${icon("receipt", 17)} <strong>Your bill</strong><span>GST included</span></div>${order.lines.map((line) => `<div class="receipt-line"><span>${line.quantity} × ${esc(line.name)}</span><span>${money(line.line_total)}</span></div>`).join("")}${receiptRows}<div class="receipt-total"><strong>Total to settle</strong><strong>${money(order.total)}</strong></div>${state.guestMenu.business.gstin ? `<p class="gstin-line">GSTIN · ${esc(state.guestMenu.business.gstin)}</p>` : ""}</div>
-      ${order.payment_method === "not_selected" ? `<div class="payment-choice"><span class="eyebrow">HOW WOULD YOU LIKE TO PAY?</span><div class="payment-buttons"><button class="button button-outline" data-action="pay-method" data-method="cash"><span class="pay-symbol">₹</span><span><strong>Cash</strong><small>Pay at the counter</small></span></button><button class="button button-outline" data-action="pay-method" data-method="online"><span class="pay-symbol">↗</span><span><strong>Online</strong><small>Choose online payment</small></span></button></div></div>` : `<div class="payment-selected ${order.payment_method === "online" ? "pending" : ""}"><span class="payment-selected-icon">${icon(order.payment_method === "online" ? "clock" : "check", 17)}</span><div><strong>${order.payment_method === "online" ? "Online payment selected" : "Cash selected"}</strong><span>${order.payment_method === "online" ? "Gateway not connected in this demo. No payment was charged." : "Your amount is due at the counter."}</span></div><span class="payment-state-label">${titleCase(order.payment_status)}</span></div>`}
+    const trackerTitle = order.status === "served" ? "Food served to your table" : order.status === "ready" ? "Your order is ready" : `About ${mins} min to go`;
+    const receiptTitle = order.invoice_issued ? `Final GST invoice · ${esc(order.invoice_number)}` : "Order summary · GST included";
+    const totalLabel = order.invoice_issued ? "Total to pay" : "Estimated total incl. GST";
+    return `<div class="surface placed-order-card"><div class="placed-order-head"><span class="eyebrow">ORDER SENT TO THE KITCHEN</span><span class="placed-check">${icon("check", 18)}</span></div><h2>${order.payment_status === "paid" ? "Payment complete. Thank you." : order.status === "served" ? "Enjoy your meal." : "Thank you. We're on it."}</h2><div class="placed-number"><span>${esc(order.number)}</span><span>${esc(order.table_code)}</span></div>
+      <div class="live-tracker"><div class="live-tracker-heading"><div><span class="eyebrow">LIVE PREPARATION</span><strong data-guest-eta>${trackerTitle}</strong></div><span class="tracker-icon">${icon(order.status === "ready" || order.status === "served" ? "check" : "clock", 20)}</span></div><div class="tracker-bar">${steps.map((step, index) => `<span class="tracker-step ${index < activeIndex || step === order.status ? "completed" : ""} ${step === order.status ? "current" : ""}"><i></i><small>${step === "received" ? "Received" : titleCase(step)}</small></span>`).join("")}</div><p>${order.status === "served" ? "When you have finished eating, request your final GST invoice below." : order.status === "ready" ? "The kitchen has called your order. Your server will bring it to the table." : `Estimate is refreshed as the kitchen updates your ticket. Last checked ${timestamp(state.guest.syncTime)}.`}</p></div>
+      <div class="receipt-details"><div class="receipt-detail-heading">${icon("receipt", 17)} <strong>${receiptTitle}</strong><span>${order.invoice_issued ? "Invoice issued" : "Not a final invoice"}</span></div>${order.lines.map((line) => `<div class="receipt-line"><span>${line.quantity} × ${esc(line.name)}</span><span>${money(line.line_total)}</span></div>`).join("")}${receiptRows}<div class="receipt-total"><strong>${totalLabel}</strong><strong>${money(order.total)}</strong></div>${order.invoice_issued && state.guestMenu.business.gstin ? `<p class="gstin-line">GSTIN · ${esc(state.guestMenu.business.gstin)}</p>` : ""}</div>
+      ${renderGuestPayment(order)}
       <div class="wifi-reveal"><div class="wifi-icon">${icon("wifi", 21)}</div><div><span class="eyebrow">A LITTLE THANK-YOU</span><strong>Guest Wi-Fi</strong><small>You've placed your order. You're welcome to connect.</small></div><code>${esc(state.guest.wifiPassword || "Ask your server")}</code></div>
       <button class="waiter-call-button ${state.guest.waiterSent ? "sent" : ""}" data-action="call-waiter">${icon(state.guest.waiterSent ? "check" : "bell", 17)} ${state.guest.waiterSent ? "The team has your request" : "Need anything? Call your waiter"}</button><button class="text-button order-another" data-action="order-another">Order something else ${icon("arrow", 14)}</button></div>`;
+  }
+
+  function renderGuestPayment(order) {
+    if (order.payment_status === "paid") {
+      if (order.feedback_submitted) return `<div class="feedback-thanks"><span class="feedback-check">${icon("check", 17)}</span><div><strong>Thank you for your feedback.</strong><span>Your response has been shared with the team.</span></div></div>`;
+      return `<form id="feedback-form" class="feedback-form"><span class="eyebrow">HOW WAS YOUR VISIT?</span><strong>Your feedback helps the team.</strong><label>Rating<select name="rating" required><option value="">Choose a rating</option><option value="5">5 · Excellent</option><option value="4">4 · Very good</option><option value="3">3 · Good</option><option value="2">2 · Could be better</option><option value="1">1 · Not good</option></select></label><label>Anything you’d like us to know?<textarea name="comment" maxlength="500" placeholder="Tell us about the food or service…"></textarea></label><button class="button button-primary full-width" type="submit">Send feedback ${icon("arrow", 15)}</button></form>`;
+    }
+    if (!order.invoice_issued) {
+      if (order.status === "served") return `<div class="bill-request-card"><span class="eyebrow">WHEN YOU’RE FINISHED</span><strong>Ready for your final bill?</strong><p>We’ll issue your itemized GST invoice and payment choices when you request it.</p><button class="button button-primary full-width" data-action="request-invoice">Request final GST invoice ${icon("receipt", 15)}</button></div>`;
+      return `<div class="payment-selected pending"><span class="payment-selected-icon">${icon("clock", 17)}</span><div><strong>Payment comes after dining</strong><span>Your final invoice and cash/UPI choices will appear after service when you request the bill.</span></div></div>`;
+    }
+    if (order.payment_method === "not_selected") return `<div class="payment-choice"><span class="eyebrow">HOW WOULD YOU LIKE TO PAY?</span><div class="payment-buttons"><button class="button button-outline" data-action="pay-method" data-method="cash"><span class="pay-symbol">₹</span><span><strong>Cash</strong><small>Pay your server</small></span></button><button class="button button-outline" data-action="pay-method" data-method="online"><span class="pay-symbol">${icon("qr", 16)}</span><span><strong>UPI QR</strong><small>Scan to pay</small></span></button></div></div>`;
+    if (order.payment_method === "cash") return `<div class="payment-selected pending"><span class="payment-selected-icon">${icon("clock", 17)}</span><div><strong>Cash payment due</strong><span>Pay your server. The owner will confirm receipt here; your feedback form appears after confirmation.</span></div><span class="payment-state-label">${titleCase(order.payment_status)}</span></div>`;
+    const qr = order.business_upi_configured ? `<div class="payment-qr-frame"><img src="/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/payment-qr/" alt="UPI payment QR for invoice ${esc(order.invoice_number)}"><span>Scan with a UPI app</span></div>` : `<p class="payment-warning">This business has not configured a UPI ID. Please choose cash or ask the team.</p>`;
+    const demoWarning = order.payment_qr_demo ? `<p class="payment-warning">Demo only: this sample QR cannot transfer funds. Reporting below records a test status only.</p>` : `<p class="payment-instruction">After paying in your UPI app, let the team know. They will verify the transfer before marking it paid.</p>`;
+    const paymentNotice = order.payment_status === "reported" ? `<div class="payment-selected pending"><span class="payment-selected-icon">${icon("clock", 17)}</span><div><strong>Payment reported · awaiting verification</strong><span>${order.payment_qr_demo ? "This was a demo report only; no funds moved." : "The owner will check the UPI transaction and confirm it."}</span></div></div>` : `<button class="button button-outline full-width payment-report-button" data-action="report-payment">${order.payment_qr_demo ? "Report demo payment" : "I’ve paid · notify the team"}</button>`;
+    return `<div class="upi-payment-card"><span class="eyebrow">PAY INVOICE · ${esc(order.invoice_number)}</span>${qr}${demoWarning}${paymentNotice}</div>`;
   }
 
   function showModal(title, content) {
@@ -424,6 +514,8 @@
       document.querySelectorAll(".order-card").forEach((card) => { card.hidden = !card.querySelector(`.status-${filter}`); });
     } else if (action === "advance-order") {
       await updateOrder(button.dataset.id, button.dataset.status);
+    } else if (action === "confirm-payment") {
+      await confirmPayment(button.dataset.id);
     } else if (action === "call-status") {
       await updateCall(button.dataset.id, button.dataset.status);
     } else if (action === "add-menu-item") {
@@ -463,10 +555,16 @@
       await placeOrder(button);
     } else if (action === "pay-method") {
       await choosePayment(button.dataset.method);
+    } else if (action === "request-invoice") {
+      await requestInvoice();
+    } else if (action === "report-payment") {
+      await reportPayment();
     } else if (action === "call-waiter") {
       await callWaiter();
     } else if (action === "order-another") {
+      sessionStorage.removeItem(state.guest.orderStorageKey);
       state.guest.currentOrder = null;
+      state.guest.savedOrderId = null;
       state.guest.wifiPassword = "";
       state.guest.waiterSent = false;
       state.cart = {};
@@ -498,6 +596,18 @@
         await api(`/api/settings/${encodeURIComponent(state.business.slug)}/`, { method: "PATCH", body: payload });
         await loadOwnerData();
         toast("Business details saved.");
+      } catch (error) { toast(error.message, "error"); }
+    } else if (form.id === "feedback-form") {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.rating = Number(payload.rating);
+      try {
+        const order = state.guest?.currentOrder;
+        if (!order) return;
+        await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/feedback/`, { method: "POST", body: payload });
+        state.guest.currentOrder = { ...order, feedback_submitted: true };
+        renderGuest();
+        toast("Thank you for sharing feedback.");
+        scrollToCart();
       } catch (error) { toast(error.message, "error"); }
     } else if (form.id === "menu-item-form") {
       const payload = Object.fromEntries(new FormData(form).entries());
@@ -586,7 +696,9 @@
         body: { table_code: state.guest.tableCode, items, notes: state.guest.notes },
       });
       state.guest.currentOrder = result.order;
+      state.guest.savedOrderId = result.order.id;
       state.guest.wifiPassword = result.wifi_password;
+      sessionStorage.setItem(state.guest.orderStorageKey, JSON.stringify({ id: result.order.id, wifi_password: result.wifi_password }));
       state.guest.remainingSeconds = result.order.remaining_minutes * 60;
       state.guest.syncTime = Date.now();
       state.cart = {};
@@ -607,8 +719,41 @@
       const payment = await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/payment/`, { method: "POST", body: { method } });
       state.guest.currentOrder = { ...order, payment_method: payment.payment_method, payment_status: payment.payment_status };
       renderGuest();
-      toast(payment.note, method === "online" ? "error" : "success");
+      toast(payment.note);
       scrollToCart();
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function requestInvoice() {
+    const order = state.guest?.currentOrder;
+    if (!order) return;
+    try {
+      const result = await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/invoice/`, { method: "POST", body: {} });
+      state.guest.currentOrder = result.order;
+      renderGuest();
+      toast("Your final GST invoice is ready.");
+      scrollToCart();
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function reportPayment() {
+    const order = state.guest?.currentOrder;
+    if (!order) return;
+    try {
+      const result = await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/payment/report/`, { method: "POST", body: {} });
+      state.guest.currentOrder = { ...order, payment_status: result.payment_status };
+      renderGuest();
+      toast(result.note, order.payment_qr_demo ? "error" : "success");
+      scrollToCart();
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function confirmPayment(id) {
+    const order = state.data?.orders.find((entry) => entry.id === Number(id));
+    try {
+      await api(`/api/orders/${encodeURIComponent(state.business.slug)}/${id}/payment/confirm/`, { method: "POST", body: {} });
+      await loadOwnerData();
+      toast(`Payment confirmed for ${order?.table_code || "the table"} · ${order?.number || "order"}.`);
     } catch (error) { toast(error.message, "error"); }
   }
 

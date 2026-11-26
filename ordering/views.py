@@ -1,9 +1,10 @@
 import json
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import qrcode
 from qrcode.image.svg import SvgPathImage
@@ -16,7 +17,7 @@ from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from .models import Business, DiningTable, MenuCategory, MenuItem, Order, OrderLine, WaiterCall
+from .models import Business, DiningTable, Feedback, MenuCategory, MenuItem, Order, OrderLine, WaiterCall
 
 CENT = Decimal("0.01")
 
@@ -63,6 +64,7 @@ def _business_data(business):
     "location": business.location,
     "gstin": business.gstin,
     "gst_rate": float(business.gst_rate),
+    "upi_vpa": business.upi_vpa,
     "wifi_configured": bool(business.wifi_password),
     "prep_minutes": business.prep_minutes,
         "tables": [
@@ -102,6 +104,12 @@ def _order_data(order):
         "status": order.status,
         "payment_method": order.payment_method,
         "payment_status": order.payment_status,
+        "payment_reported_at": order.payment_reported_at.isoformat() if order.payment_reported_at else None,
+        "invoice_issued": order.invoice_issued_at is not None,
+        "invoice_number": f"INV-{order.number}" if order.invoice_issued_at else None,
+        "business_upi_configured": bool(order.business.upi_vpa),
+        "payment_qr_demo": bool(order.business.upi_vpa and order.business.upi_vpa.endswith(".invalid")),
+        "feedback_submitted": getattr(order, "feedback", None) is not None,
         "subtotal": float(order.subtotal),
         "gst_rate": float(order.gst_rate),
         "cgst": float(order.cgst),
@@ -128,6 +136,32 @@ def _call_data(call):
         "note": call.note,
         "status": call.status,
         "created_at": call.created_at.isoformat(),
+    }
+
+
+def _table_state_data(table):
+    order = table.orders.filter(status__in=["received", "preparing", "ready", "served"]).exclude(
+        payment_status="paid"
+    ).order_by("-created_at").first()
+    calls = table.waiter_calls.filter(status__in=["open", "acknowledged"]).order_by("-created_at")
+    waiter_requests = [{
+        "id": call.id, "note": call.note, "status": call.status,
+        "created_at": call.created_at.isoformat(),
+    } for call in calls]
+    return {
+        "id": table.id,
+        "code": table.code,
+        "capacity": table.capacity,
+        "occupancy": "occupied" if order or waiter_requests else "empty",
+        "current_order": {
+            "id": order.id,
+            "number": order.number,
+            "status": order.status,
+            "payment_status": order.payment_status,
+            "invoice_issued": order.invoice_issued_at is not None,
+            "remaining_minutes": _remaining_minutes(order),
+        } if order else None,
+        "waiter_calls": waiter_requests,
     }
 
 
@@ -162,6 +196,7 @@ def tenants_api(request):
     business = Business.objects.create(
         name=name, slug=slug, location=str(data.get("location", ""))[:120],
         gstin=str(data.get("gstin", ""))[:20], gst_rate=rate,
+        upi_vpa=f"{slug}-demo@spicetable.invalid",
         wifi_password=str(data.get("wifi_password", ""))[:120], prep_minutes=prep,
     )
     DiningTable.objects.bulk_create([DiningTable(business=business, code=f"T{i:02d}") for i in range(1, 9)])
@@ -172,7 +207,11 @@ def tenants_api(request):
 @require_http_methods(["GET"])
 def state_api(request, tenant_slug):
     business = _business(tenant_slug)
-    orders = list(business.orders.select_related("table").prefetch_related("lines").all()[:40])
+    orders_query = business.orders.select_related("table", "business", "feedback").prefetch_related("lines")
+    orders_by_id = {order.id: order for order in orders_query.all()[:40]}
+    for order in orders_query.filter(payment_status__in=["due", "pending", "reported"]):
+        orders_by_id[order.id] = order
+    orders = sorted(orders_by_id.values(), key=lambda order: order.created_at, reverse=True)
     calls = business.waiter_calls.select_related("table", "order").filter(status__in=["open", "acknowledged"])[:30]
     today = timezone.localdate()
     sales = business.orders.filter(created_at__date=today).exclude(status="cancelled").aggregate(total=Sum("total"))["total"] or Decimal("0.00")
@@ -180,6 +219,7 @@ def state_api(request, tenant_slug):
     return _json({
         "business": _business_data(business),
         "orders": [_order_data(order) for order in orders],
+        "tables": [_table_state_data(table) for table in business.tables.filter(is_active=True)],
         "calls": [_call_data(call) for call in calls],
         "menu": [_item_data(item) for item in menu],
         "summary": {
@@ -365,6 +405,8 @@ def order_detail_api(request, tenant_slug, order_id):
     allowed = {"received", "preparing", "ready", "served", "cancelled"}
     if status not in allowed:
         return _json({"error": "Choose a valid kitchen status."}, 400)
+    if order.invoice_issued_at and status != "served":
+        return _json({"error": "A final invoice has been issued; the served order cannot be moved back."}, 409)
     order.status = status
     now = timezone.now()
     if status == "preparing":
@@ -372,8 +414,54 @@ def order_detail_api(request, tenant_slug, order_id):
     elif status in {"ready", "served", "cancelled"}:
         order.estimated_ready_at = now
     order.save()
-    order = Order.objects.select_related("table").prefetch_related("lines").get(id=order.id)
+    order = Order.objects.select_related("table", "business", "feedback").prefetch_related("lines").get(id=order.id)
     return _json({"order": _order_data(order)})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_invoice_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.select_related("table", "business", "feedback").prefetch_related("lines").get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if order.status != "served":
+        return _json({"error": "The final invoice is available after the kitchen marks this order served."}, 409)
+    if order.invoice_issued_at is None:
+        order.invoice_issued_at = timezone.now()
+        order.save(update_fields=["invoice_issued_at", "updated_at"])
+    return _json({"order": _order_data(order)})
+
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def payment_qr_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.select_related("business").get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if order.status != "served" or not order.invoice_issued_at or order.payment_method != "online":
+        return _json({"error": "Choose UPI after requesting the final invoice."}, 409)
+    if not business.upi_vpa:
+        return _json({"error": "This business has not configured a UPI ID."}, 409)
+    uri = "upi://pay?" + urlencode({
+        "pa": business.upi_vpa,
+        "pn": business.name[:80],
+        "am": f"{order.total:.2f}",
+        "cu": "INR",
+        "tn": f"SpiceTable {order.number}"[:80],
+    })
+    code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=2)
+    code.add_data(uri)
+    code.make(fit=True)
+    image = code.make_image(image_factory=SvgPathImage, fill_color="#315846", back_color="#fffdf8")
+    output = BytesIO()
+    image.save(output)
+    response = HttpResponse(output.getvalue(), content_type="image/svg+xml; charset=utf-8")
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @csrf_exempt
@@ -381,18 +469,96 @@ def order_detail_api(request, tenant_slug, order_id):
 def order_payment_api(request, tenant_slug, order_id):
     business = _business(tenant_slug)
     try:
-        order = business.orders.get(id=order_id)
+        order = business.orders.select_related("business").get(id=order_id)
     except Order.DoesNotExist:
         return _json({"error": "Order not found."}, 404)
     data = _body(request)
     method = data.get("method") if isinstance(data, dict) else None
     if method not in {"cash", "online"}:
         return _json({"error": "Choose cash or online payment."}, 400)
+    if order.status != "served" or not order.invoice_issued_at:
+        return _json({"error": "Request the final invoice after service before choosing payment."}, 409)
+    if order.payment_status in {"reported", "paid"}:
+        return _json({"error": "Payment has already been reported or confirmed and cannot be changed."}, 409)
+    if method == "online" and not business.upi_vpa:
+        return _json({"error": "This business has not configured a UPI ID. Choose cash or ask the team."}, 409)
     order.payment_method = method
     order.payment_status = "due" if method == "cash" else "pending"
     order.save(update_fields=["payment_method", "payment_status", "updated_at"])
-    note = "Pay the cashier when your bill is settled." if method == "cash" else "Online gateway not connected in this demo; no payment was charged."
+    note = "Pay your server; the owner will confirm cash received." if method == "cash" else (
+        "Demo UPI QR only: the sample VPA cannot receive funds."
+        if business.upi_vpa.endswith(".invalid")
+        else "Scan the UPI QR, then report payment. The owner must verify the transfer; this demo has no automatic provider callback."
+    )
     return _json({"payment_method": order.payment_method, "payment_status": order.payment_status, "note": note})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_payment_report_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.select_related("business").get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if not order.invoice_issued_at or order.payment_method != "online":
+        return _json({"error": "Choose UPI after the final invoice is issued."}, 409)
+    if order.payment_status == "reported":
+        return _json({"payment_status": "reported", "note": "The team has your payment report and will verify it."})
+    if order.payment_status != "pending":
+        return _json({"error": "There is no pending UPI payment to report."}, 409)
+    order.payment_status = "reported"
+    order.payment_reported_at = timezone.now()
+    order.save(update_fields=["payment_status", "payment_reported_at", "updated_at"])
+    note = "Demo payment report sent; the sample QR did not transfer money."
+    if not business.upi_vpa.endswith(".invalid"):
+        note = "Payment reported. The team will verify the UPI transfer before marking it paid."
+    return _json({"payment_status": order.payment_status, "note": note})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_payment_confirm_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if not order.invoice_issued_at:
+        return _json({"error": "Issue the final invoice before confirming payment."}, 409)
+    if order.payment_status == "paid":
+        return _json({"payment_status": "paid", "note": "Payment is already confirmed."})
+    expected_status = "due" if order.payment_method == "cash" else "reported"
+    if order.payment_status != expected_status:
+        return _json({"error": "Verify the payment with the guest or payment app before confirming it."}, 409)
+    order.payment_status = "paid"
+    order.payment_completed_at = timezone.now()
+    order.save(update_fields=["payment_status", "payment_completed_at", "updated_at"])
+    return _json({"payment_status": order.payment_status, "note": "Payment confirmed."})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_feedback_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.select_related("business").get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if order.payment_status != "paid":
+        return _json({"error": "Feedback is available after payment is confirmed."}, 409)
+    if Feedback.objects.filter(order=order).exists():
+        return _json({"error": "Feedback has already been sent for this order."}, 409)
+    data = _body(request)
+    try:
+        rating = int(data.get("rating")) if isinstance(data, dict) else 0
+        if not 1 <= rating <= 5:
+            raise ValueError
+    except (TypeError, ValueError):
+        return _json({"error": "Choose a rating from 1 to 5."}, 400)
+    comment = str(data.get("comment", "")).strip()[:500]
+    Feedback.objects.create(order=order, rating=rating, comment=comment)
+    return _json({"feedback_submitted": True, "message": "Thank you for sharing feedback."}, 201)
 
 
 @csrf_exempt
@@ -466,5 +632,10 @@ def settings_api(request, tenant_slug):
             setattr(business, field, value[:limit])
     if str(data.get("wifi_password", "")).strip():
         business.wifi_password = str(data["wifi_password"]).strip()[:120]
+    if "upi_vpa" in data:
+        upi_vpa = str(data.get("upi_vpa", "")).strip()
+        if upi_vpa and not re.fullmatch(r"[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,120}", upi_vpa):
+            return _json({"error": "Enter a valid UPI ID such as restaurant@bank."}, 400)
+        business.upi_vpa = upi_vpa
     business.save()
     return _json({"business": _business_data(business)})

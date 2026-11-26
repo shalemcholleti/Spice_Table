@@ -232,3 +232,46 @@ svg{flex:0 0 auto}
 @media print{body{background:#fff}.sidebar,.topbar,.workspace-footer,.table-card-actions,.qr-intro,.page-heading .heading-action{display:none!important}.owner-mode{display:block}.workspace-content{padding:0}.table-grid{grid-template-columns:repeat(3,1fr)}.table-card{break-inside:avoid;box-shadow:none}.qr-frame{height:170px}}
 
 @media(max-width:680px){.guest-hero-art{display:none}.guest-hero-copy{max-width:100%}}
+
+
+/* Live table occupancy, payment verification, invoice QR and guest feedback */
+.occupancy-pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:20px;font-size:8px;font-weight:700;white-space:nowrap}
+.occupancy-pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.occupancy-pill.occupied{background:#faeee7;color:#a45f46}
+.occupancy-pill.empty{background:#edf4eb;color:#5f805e}
+.table-order-state{display:grid;gap:4px;margin:11px 0 8px;padding:10px;border-radius:9px;background:#f7f7f1;border:1px solid #efeee7}
+.table-order-state strong{font-size:10px;color:#4f5f4e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table-order-state span{font-size:9px;color:#8a9387;line-height:1.45}
+.table-waiter-requests{display:grid;gap:4px;padding:8px 9px;margin-bottom:8px;background:#fbf2e9;border:1px solid #f1e4d6;border-radius:8px;color:#986c4c}
+.table-waiter-requests strong{font-size:8px;text-transform:uppercase;letter-spacing:.06em}
+.table-waiter-requests span{font-size:8px;line-height:1.45;color:#8c7c68;overflow-wrap:anywhere}
+.owner-payment-state{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:9px 10px;border-radius:9px;background:#f7f7f1;border:1px solid #eeeee7;color:#747e70;font-size:9px;line-height:1.45}
+.owner-payment-state.needs-check{background:#fbf3e7;border-color:#f0e1cc;color:#896b42}
+.owner-payment-state.is-paid{background:#f0f6ee;border-color:#e1ebde;color:#5c7957}
+.owner-payment-state>span,.owner-payment-state>div{flex:1}
+.owner-payment-state>strong{font-size:9px;color:#52704f}
+.owner-payment-state .button{white-space:nowrap;font-size:8px;min-height:28px;padding:5px 8px}
+.settings-help{display:block;margin:-7px 0 12px;color:#9a8263;font-size:8px;line-height:1.5}
+.bill-request-card,.upi-payment-card,.feedback-form{margin:11px 0;padding:12px;border:1px solid #e9ede4;border-radius:10px;background:#f8faf6}
+.bill-request-card>strong,.feedback-form>strong{display:block;margin-top:5px;color:#4c604a;font:500 14px var(--font-serif)}
+.bill-request-card p{margin:6px 0 10px;color:#899287;font-size:8px;line-height:1.5}
+.bill-request-card .button,.feedback-form .button{font-size:9px;min-height:36px}
+.upi-payment-card>.eyebrow{display:block;margin-bottom:9px}
+.payment-qr-frame{display:grid;justify-items:center;gap:6px;padding:10px;background:#fff;border:1px solid #eeeee7;border-radius:9px}
+.payment-qr-frame img{width:150px;height:150px;object-fit:contain;image-rendering:pixelated}
+.payment-qr-frame span{font-size:8px;color:#859082}
+.payment-warning{margin:8px 0;padding:8px 9px;border-radius:8px;background:#fff4e7;color:#966a42;font-size:8px;line-height:1.5}
+.payment-instruction{margin:8px 0;color:#828c80;font-size:8px;line-height:1.5}
+.payment-report-button{margin-top:7px;min-height:36px;font-size:9px}
+.feedback-form{display:grid;gap:8px}
+.feedback-form>strong{margin-top:0}
+.feedback-form label{display:grid;gap:5px;color:#748071;font-size:8px;font-weight:600}
+.feedback-form select,.feedback-form textarea{width:100%;min-height:35px;padding:8px 9px;border:1px solid #e4e8df;border-radius:7px;background:#fff;color:#4c594b;font:400 9px var(--font-sans);outline:0}
+.feedback-form textarea{min-height:58px;resize:vertical}
+.feedback-form select:focus,.feedback-form textarea:focus{border-color:#8eaa8c;box-shadow:0 0 0 3px rgba(92,126,91,.1)}
+.feedback-thanks{display:flex;align-items:center;gap:9px;margin:11px 0;padding:11px;border:1px solid #e0ebdd;border-radius:9px;background:#f2f7ef}
+.feedback-check{width:27px;height:27px;display:grid;place-items:center;border-radius:50%;background:#e1eddc;color:#62825c}
+.feedback-thanks strong,.feedback-thanks span{display:block}
+.feedback-thanks strong{font-size:9px;color:#536b50}
+.feedback-thanks span{margin-top:3px;color:#929b8e;font-size:8px}
+@media(max-width:680px){.owner-payment-state{align-items:flex-start;flex-direction:column}.owner-payment-state .button{width:100%;justify-content:center}.payment-qr-frame img{width:142px;height:142px}}

@@ -8,6 +8,7 @@ class Business(models.Model):
     location = models.CharField(max_length=120, blank=True)
     gstin = models.CharField(max_length=20, blank=True)
     gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=5)
+    upi_vpa = models.CharField(max_length=255, blank=True)
     wifi_password = models.CharField(max_length=120, blank=True)
     prep_minutes = models.PositiveSmallIntegerField(default=18)
     created_at = models.DateTimeField(default=timezone.now)
@@ -80,6 +81,7 @@ class Order(models.Model):
         ("unselected", "Payment not selected"),
         ("due", "Due at counter"),
         ("pending", "Online payment pending"),
+        ("reported", "Customer reported paid"),
         ("paid", "Paid"),
     ]]
 
@@ -99,6 +101,9 @@ class Order(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     notes = models.CharField(max_length=280, blank=True)
+    invoice_issued_at = models.DateTimeField(null=True, blank=True)
+    payment_reported_at = models.DateTimeField(null=True, blank=True)
+    payment_completed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -115,6 +120,16 @@ class OrderLine(models.Model):
     @property
     def line_total(self):
         return self.unit_price * self.quantity
+
+
+class Feedback(models.Model):
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name="feedback")
+    rating = models.PositiveSmallIntegerField()
+    comment = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
 
 
 class WaiterCall(models.Model):

@@ -10,6 +10,7 @@ BUSINESSES = [
     {
         "name": "Juniper & Salt", "slug": "juniper-salt", "location": "Indiranagar · Bengaluru",
         "gstin": "29AABCU9603R1ZM", "gst_rate": Decimal("5.00"),
+        "upi_vpa": "juniper-demo@spicetable.invalid",
         "wifi_password": "JuniperTable24", "prep_minutes": 18,
         "categories": [
             ("Small plates", [("Crispy lotus root", "Tossed with sesame, scallions & a bright chilli glaze.", "245", True, True),
@@ -25,6 +26,7 @@ BUSINESSES = [
     {
         "name": "Chilli & Chai", "slug": "chilli-chai", "location": "Jubilee Hills · Hyderabad",
         "gstin": "36AAECS3316L1ZJ", "gst_rate": Decimal("5.00"),
+        "upi_vpa": "chilli-demo@spicetable.invalid",
         "wifi_password": "ChaiAndChill", "prep_minutes": 22,
         "categories": [
             ("Street snacks", [("Tandoori paneer skewers", "Smoky paneer, mint chutney & pickled onion.", "310", True, True),
@@ -47,6 +49,9 @@ class Command(BaseCommand):
             business_data = dict(business_config)
             categories_data = business_data.pop("categories")
             business, _ = Business.objects.get_or_create(slug=business_data["slug"], defaults=business_data)
+            if not business.upi_vpa:
+                business.upi_vpa = business_data["upi_vpa"]
+                business.save(update_fields=["upi_vpa"])
             tables = []
             for index in range(1, 9):
                 table, _ = DiningTable.objects.get_or_create(business=business, code=f"T{index:02d}")

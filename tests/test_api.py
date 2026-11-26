@@ -37,20 +37,104 @@ class OrderingApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Order.objects.filter(business=self.business).count(), previous_count)
 
-    def test_kitchen_status_and_payment_choice_are_recorded(self):
+    def test_kitchen_status_payment_verification_and_feedback_lifecycle(self):
         item = self.business.menu_items.filter(is_available=True).first()
         created = self.post(f"/api/orders/{self.business.slug}/", {
             "table_code": "T02", "items": [{"item_id": item.id, "quantity": 1}],
         }).json()["order"]
-        changed = self.client.patch(f"/api/orders/{self.business.slug}/{created['id']}/",
-                                    data=json.dumps({"status": "preparing"}), content_type="application/json")
-        self.assertEqual(changed.status_code, 200)
-        self.assertEqual(changed.json()["order"]["status"], "preparing")
+        invoice_before_service = self.post(f"/api/orders/{self.business.slug}/{created['id']}/invoice/", {})
+        self.assertEqual(invoice_before_service.status_code, 409)
+        payment_before_invoice = self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/", {"method": "online"})
+        self.assertEqual(payment_before_invoice.status_code, 409)
+
+        for status in ("preparing", "ready", "served"):
+            changed = self.client.patch(f"/api/orders/{self.business.slug}/{created['id']}/",
+                                        data=json.dumps({"status": status}), content_type="application/json")
+            self.assertEqual(changed.status_code, 200)
+            self.assertEqual(changed.json()["order"]["status"], status)
+
+        invoice = self.post(f"/api/orders/{self.business.slug}/{created['id']}/invoice/", {})
+        self.assertEqual(invoice.status_code, 200)
+        self.assertTrue(invoice.json()["order"]["invoice_issued"])
+        self.assertTrue(invoice.json()["order"]["invoice_number"].startswith("INV-ST-"))
         payment = self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/", {"method": "online"})
         self.assertEqual(payment.status_code, 200)
         self.assertEqual(payment.json()["payment_status"], "pending")
-        self.assertIn("no payment was charged", payment.json()["note"])
-        self.assertEqual(Order.objects.get(id=created["id"]).payment_method, "online")
+        self.assertIn("sample VPA cannot receive funds", payment.json()["note"])
+
+        qr = self.client.get(f"/api/orders/{self.business.slug}/{created['id']}/payment-qr/")
+        self.assertEqual(qr.status_code, 200)
+        self.assertEqual(qr["Content-Type"], "image/svg+xml; charset=utf-8")
+        report = self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/report/", {})
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json()["payment_status"], "reported")
+        pending_state = self.client.get(f"/api/state/{self.business.slug}/").json()
+        table = next(row for row in pending_state["tables"] if row["code"] == "T02")
+        self.assertEqual(table["occupancy"], "occupied")
+        self.assertEqual(table["current_order"]["payment_status"], "reported")
+
+        confirmed = self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/confirm/", {})
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(confirmed.json()["payment_status"], "paid")
+        feedback = self.post(f"/api/orders/{self.business.slug}/{created['id']}/feedback/", {
+            "rating": 5, "comment": "Lovely meal and kind service.",
+        })
+        self.assertEqual(feedback.status_code, 201)
+        self.assertTrue(feedback.json()["feedback_submitted"])
+        duplicate_feedback = self.post(f"/api/orders/{self.business.slug}/{created['id']}/feedback/", {"rating": 4})
+        self.assertEqual(duplicate_feedback.status_code, 409)
+        final_state = self.client.get(f"/api/state/{self.business.slug}/").json()
+        table = next(row for row in final_state["tables"] if row["code"] == "T02")
+        self.assertEqual(table["occupancy"], "empty")
+
+    def test_reported_payment_remains_in_owner_state_after_more_than_40_newer_orders(self):
+        item = self.business.menu_items.filter(is_available=True).first()
+        created = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T02", "items": [{"item_id": item.id, "quantity": 1}],
+        }).json()["order"]
+        for status in ("preparing", "ready", "served"):
+            self.client.patch(f"/api/orders/{self.business.slug}/{created['id']}/",
+                              data=json.dumps({"status": status}), content_type="application/json")
+        self.post(f"/api/orders/{self.business.slug}/{created['id']}/invoice/", {})
+        self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/", {"method": "online"})
+        self.post(f"/api/orders/{self.business.slug}/{created['id']}/payment/report/", {})
+
+        table = self.business.tables.get(code="T03")
+        for index in range(45):
+            Order.objects.create(business=self.business, table=table, number=f"ST-RECENT-{index:03d}")
+
+        owner_state = self.client.get(f"/api/state/{self.business.slug}/").json()
+        payment_order_ids = {order["id"] for order in owner_state["orders"]}
+        self.assertIn(created["id"], payment_order_ids)
+
+    def test_table_state_reports_wait_eta_and_originating_waiter_request(self):
+        response = self.post(f"/api/waiter-calls/{self.business.slug}/", {
+            "table_code": "T07", "note": "Extra napkins, please",
+        })
+        self.assertEqual(response.status_code, 201)
+        tables = {table["code"]: table for table in self.client.get(f"/api/state/{self.business.slug}/").json()["tables"]}
+        self.assertEqual(tables["T01"]["occupancy"], "occupied")
+        self.assertEqual(tables["T01"]["current_order"]["status"], "preparing")
+        self.assertGreater(tables["T01"]["current_order"]["remaining_minutes"], 0)
+        self.assertEqual(tables["T05"]["occupancy"], "empty")
+        self.assertEqual(tables["T07"]["occupancy"], "occupied")
+        self.assertEqual(tables["T07"]["waiter_calls"][0]["note"], "Extra napkins, please")
+
+    def test_online_payment_requires_business_upi_vpa_configuration(self):
+        self.business.upi_vpa = ""
+        self.business.save(update_fields=["upi_vpa"])
+        item = self.business.menu_items.filter(is_available=True).first()
+        order = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T08", "items": [{"item_id": item.id, "quantity": 1}],
+        }).json()["order"]
+        self.client.patch(f"/api/orders/{self.business.slug}/{order['id']}/",
+                          data=json.dumps({"status": "served"}), content_type="application/json")
+        self.post(f"/api/orders/{self.business.slug}/{order['id']}/invoice/", {})
+        response = self.post(f"/api/orders/{self.business.slug}/{order['id']}/payment/", {"method": "online"})
+        self.assertEqual(response.status_code, 409)
+        invalid_vpa = self.client.patch(f"/api/settings/{self.business.slug}/",
+                                        data=json.dumps({"upi_vpa": "not-a-vpa"}), content_type="application/json")
+        self.assertEqual(invalid_vpa.status_code, 400)
 
     def test_waiter_call_is_created_for_the_correct_business_table(self):
         response = self.post(f"/api/waiter-calls/{self.business.slug}/", {

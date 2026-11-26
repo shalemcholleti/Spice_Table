@@ -13,12 +13,23 @@
 - “the user can see actual waiting of order preparation”
 - Guest tracking shows a live preparation estimate refreshed from kitchen status; the displayed time is an estimate, not a guaranteed actual wait.
 
-## [COMPLETE] Waiter call, Wi-Fi access, receipt, and payment choice
-- “the user can get wifi password after palcing order”
+## [COMPLETE] Waiter calls and Wi-Fi access
+- “the user can get wifi password after palcing an order”
 - “also a option for calling waiter if anything required”
-- “the bill should generate including gst”
-- “after generating like cash or online payment”
-- Online payment is demo-only and remains pending; no payment is charged.
+- Waiter calls are saved with the originating business and table and shown on the owner panel.
+
+## [COMPLETE] Owner Tables occupancy and table-specific service requests
+- In the Owner’s view, “change the Tables & QR codes to Tables where it should show which table is occuiped, empty”.
+- “If occupied what is the waiting time of food”. Show the active order’s live remaining estimate while preparing and a clear ready/served/dining state after preparation.
+- “If customer requestor waiter then it should which table raised it”. Show each open waiter request with its originating table on the Tables view and owner panel.
+
+## [COMPLETE] Final GST invoice and table payment QR after dining
+- “After serving the food and completion of eating the food the user need to recieve the invoice bill of the food including gst and also with qr for the payment”. After food is marked served, let the guest explicitly request the final invoice; show the itemized GST invoice with CGST/SGST and a UPI payment QR generated from that business’s configured VPA, amount, and order reference.
+- Offer cash or UPI QR payment only after the final invoice is requested. The demo QR uses a reserved `.invalid` sample VPA unless the business configures its own; no payment provider is connected, so no actual transfer is verified automatically.
+
+## [COMPLETE] Payment owner update and post-payment guest feedback
+- “after payment completion the software need to sent update to owner about payment completion”. Let the guest report that they paid, surface that report to the owner, and let the owner verify receipt and mark cash/UPI payment complete; show the owner the updated paid state and an in-app alert. Do not claim bank/provider verification without a configured provider callback.
+- “after payment done user need to get feedback form”. Show a one-time feedback form only after the owner marks payment paid, and persist the guest’s rating/comment against the order.
 
 ## [COMPLETE] Multi-business food SaaS foundation
 - “I want saas product which i can sell for multiple business for food.”
@@ -27,6 +38,6 @@
 
 ## [OPEN] Production launch integrations
 - Replace local demo persistence with a durable managed database and authenticated tenant membership/permissions.
-- Connect an online payment provider before presenting online payment as live.
-- Configure per-business tax/invoice details and validate them for the relevant jurisdiction.
+- Connect a payment provider and signed webhook/callback for automatic payment verification before presenting payment as automatically confirmed.
+- Configure real merchant UPI VPA, per-business tax/invoice details, and validate them for the relevant jurisdiction.
 - Add production monitoring, backup/restore, operational support, and security hardening before selling the service.
