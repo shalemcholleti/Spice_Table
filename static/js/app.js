@@ -191,7 +191,6 @@
     if (!state.data || !state.business) return;
     app.className = "owner-mode";
     const pageTitle = { overview: "The service desk", orders: "Orders in motion", kitchen: "Kitchen screen", menu: "Menu studio", tables: "Tables", settings: "Business settings" }[state.route] || "The service desk";
-    const businessOptions = state.businesses.map((business) => `<option value="${esc(business.slug)}" ${business.slug === state.business.slug ? "selected" : ""}>${esc(business.name)}</option>`).join("");
     app.innerHTML = `
       <aside class="sidebar">
         <div class="sidebar-brand">${logo()}<span class="sidebar-caption">SERVICE DESK</span></div>
@@ -201,7 +200,7 @@
       </aside>
       <main class="main-panel">
         <header class="topbar"><div class="mobile-brand">${logo()}</div><div class="breadcrumb">Workspace <span>/</span> <strong>${pageTitle}</strong></div>
-          <div class="topbar-actions"><label class="business-select-wrap" title="Switch demo business"><span class="business-select-label">BUSINESS</span><select id="business-select">${businessOptions}</select></label><span class="top-separator"></span><span class="service-indicator"><i></i> Taking orders</span><button class="button button-small button-outline" data-action="open-guest" title="Open the customer menu at table T01">${icon("eye", 16)}<span>Guest preview</span></button></div>
+          <div class="topbar-actions"><span class="top-separator"></span><span class="service-indicator"><i></i> Taking orders</span><button class="button button-small button-outline" data-action="open-guest" title="Open the customer menu at table T01">${icon("eye", 16)}<span>Guest preview</span></button></div>
         </header>
         <div class="workspace-content">${renderPage()}</div>
         <footer class="workspace-footer"><span>SpiceTable <span class="footer-dot">·</span> A demo of calm restaurant operations</span><span><span class="footer-green-dot"></span> Data refresh is on</span></footer>
