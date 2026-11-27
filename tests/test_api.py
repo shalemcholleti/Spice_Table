@@ -159,7 +159,7 @@ class OrderingApiTests(TestCase):
         other_state = self.client.get(f"/api/state/{self.other.slug}/").json()
         self.assertNotIn("Water, please", [call["note"] for call in other_state["calls"]])
 
-    def test_waiter_call_can_be_marked_reached_then_resolved(self):
+    def test_waiter_call_can_be_marked_reached_then_work_complete(self):
         created = self.post(f"/api/waiter-calls/{self.business.slug}/", {
             "table_code": "T06", "note": "Water, please",
         }).json()["call"]
@@ -171,6 +171,8 @@ class OrderingApiTests(TestCase):
                                      data=json.dumps({"status": "resolved"}), content_type="application/json")
         self.assertEqual(resolved.status_code, 200)
         self.assertEqual(resolved.json()["call"]["status"], "resolved")
+        active_calls = self.client.get(f"/api/state/{self.business.slug}/").json()["calls"]
+        self.assertNotIn(created["id"], [call["id"] for call in active_calls])
 
     def test_business_menu_and_state_apis_do_not_expose_wifi_before_order(self):
         for path in ("/api/tenants/", f"/api/menu/{self.business.slug}/", f"/api/state/{self.business.slug}/"):

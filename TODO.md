@@ -20,7 +20,7 @@
 - “the screen should have waiter reached button in waiter calls section”
 - “in waiter calls section it should from which table the coustmer called”
 - Waiter calls are saved with the originating business and table and shown on the owner panel.
-- The owner’s Waiter calls section displays the source table, an explicit “Waiter reached” action for open calls, and a follow-up Resolve action after acknowledgement.
+- The owner’s Waiter calls section displays the source table and an explicit “Waiter reached” action for open calls. After the waiter finishes the requested work at that table, provide a separate “Mark work complete” action; marking it complete closes the active call.
 
 ## [COMPLETE] Owner Tables occupancy and table-specific service requests
 - In the Owner’s view, “change the Tables & QR codes to Tables where it should show which table is occuiped, empty”.

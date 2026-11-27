@@ -259,7 +259,7 @@
 
   function callRow(call) {
     const isOpen = call.status === "open";
-    const actionLabel = isOpen ? "Waiter reached" : "Resolve";
+    const actionLabel = isOpen ? "Waiter reached" : "Mark work complete";
     return `<div class="call-row"><div class="call-table" aria-label="Table ${esc(call.table_code)}"><small>TABLE</small><strong>${esc(call.table_code)}</strong></div><div class="call-copy"><strong>${call.note ? esc(call.note) : "Waiter requested"}</strong><small>${ago(call.created_at)} · ${call.status === "acknowledged" ? "Waiter reached" : titleCase(call.status)}</small></div><button class="icon-button call-action" data-action="call-status" data-id="${call.id}" data-status="${isOpen ? "acknowledged" : "resolved"}" aria-label="${actionLabel} for table ${esc(call.table_code)}" title="${actionLabel}">${icon(isOpen ? "arrow" : "check", 15)}<span>${actionLabel}</span></button></div>`;
   }
 
@@ -666,7 +666,7 @@
     try {
       await api(`/api/waiter-calls/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "PATCH", body: { status } });
       await loadOwnerData();
-      toast(status === "resolved" ? "Guest request resolved." : "Waiter reached the guest.");
+      toast(status === "resolved" ? "Waiter service marked complete." : "Waiter reached the guest.");
     } catch (error) { toast(error.message, "error"); }
   }
 
