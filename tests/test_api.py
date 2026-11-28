@@ -174,6 +174,39 @@ class OrderingApiTests(TestCase):
         active_calls = self.client.get(f"/api/state/{self.business.slug}/").json()["calls"]
         self.assertNotIn(created["id"], [call["id"] for call in active_calls])
 
+    def test_owner_can_edit_menu_item_and_table_and_business_name_is_guest_visible(self):
+        item = self.business.menu_items.first()
+        edited = self.client.patch(
+            f"/api/menu/{self.business.slug}/items/{item.id}/",
+            data=json.dumps({"name": "New dish name", "description": "Updated details", "category": "New plates", "price": 444, "is_vegetarian": False, "featured": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.json()["item"]["name"], "New dish name")
+        self.assertEqual(edited.json()["item"]["category"], "New plates")
+        table = self.business.tables.first()
+        table_response = self.client.patch(
+            f"/api/tables/{self.business.slug}/{table.id}/",
+            data=json.dumps({"capacity": 6}), content_type="application/json",
+        )
+        self.assertEqual(table_response.status_code, 200)
+        self.assertEqual(table_response.json()["table"]["capacity"], 6)
+        settings = self.client.patch(
+            f"/api/settings/{self.business.slug}/",
+            data=json.dumps({"name": "Updated restaurant name"}), content_type="application/json",
+        )
+        self.assertEqual(settings.status_code, 200)
+        guest_menu = self.client.get(f"/api/menu/{self.business.slug}/")
+        self.assertEqual(guest_menu.json()["business"]["name"], "Updated restaurant name")
+
+    def test_table_edit_rejects_capacity_outside_supported_range(self):
+        table = self.business.tables.first()
+        response = self.client.patch(
+            f"/api/tables/{self.business.slug}/{table.id}/",
+            data=json.dumps({"capacity": 25}), content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_business_menu_and_state_apis_do_not_expose_wifi_before_order(self):
         for path in ("/api/tenants/", f"/api/menu/{self.business.slug}/", f"/api/state/{self.business.slug}/"):
             response = self.client.get(path)

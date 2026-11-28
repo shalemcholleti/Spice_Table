@@ -43,3 +43,7 @@ Three styles considered: warm editorial café craft (0.07); neo-Tokyo kiosk util
 - **Brand voice:** Direct, hospitable, operational. Examples: “Your table is ready to order.” “Kitchen pace, in real time.”
 - **Wordmark & logo:** A distinctive SpiceTable wordmark beside a small outlined four-leaf spice mark; avoid default icon-font branding.
 - **Signature brand color:** Forest green `#315846`.
+
+
+## Owner editing and business naming
+Keep current tenant-scoped Menu and Tables screens. Give each section distinct Edit and Add actions; provide inline edit flows for dish details and table capacity, retaining existing item availability and QR workflows. Expose the business name as “Name your Business” in settings and save through the existing tenant settings endpoint so the guest menu uses the same updated tenant name.

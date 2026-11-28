@@ -282,6 +282,20 @@ def menu_item_detail_api(request, tenant_slug, item_id):
     data = _body(request)
     if not isinstance(data, dict):
         return _json({"error": "Invalid update."}, 400)
+    if "name" in data:
+        name = str(data["name"]).strip()
+        if not name:
+            return _json({"error": "Enter a dish name."}, 400)
+        item.name = name[:120]
+    if "description" in data:
+        item.description = str(data["description"])[:280]
+    if "category" in data:
+        category_name = str(data["category"]).strip()[:80]
+        item.category = MenuCategory.objects.get_or_create(business=business, name=category_name)[0] if category_name else None
+    if "is_vegetarian" in data:
+        item.is_vegetarian = bool(data["is_vegetarian"])
+    if "featured" in data:
+        item.featured = bool(data["featured"])
     if "is_available" in data:
         item.is_available = bool(data["is_available"])
     if "price" in data:
@@ -313,6 +327,30 @@ def tables_api(request, tenant_slug):
     table = DiningTable.objects.create(business=business, code=f"T{index:02d}", capacity=capacity)
     return _json({"table": {"id": table.id, "code": table.code, "capacity": table.capacity,
                     "menu_path": f"/menu/{business.slug}/{table.code}/"}}, 201)
+
+
+@csrf_exempt
+@require_http_methods(["PATCH"])
+def table_detail_api(request, tenant_slug, table_id):
+    business = _business(tenant_slug)
+    try:
+        table = business.tables.get(id=table_id, is_active=True)
+    except DiningTable.DoesNotExist:
+        return _json({"error": "Table not found."}, 404)
+    data = _body(request)
+    if not isinstance(data, dict):
+        return _json({"error": "Invalid table details."}, 400)
+    if "capacity" in data:
+        try:
+            capacity = int(data["capacity"])
+            if not 1 <= capacity <= 24:
+                raise ValueError
+        except (ValueError, TypeError):
+            return _json({"error": "Table capacity must be between 1 and 24."}, 400)
+        table.capacity = capacity
+        table.save(update_fields=["capacity"])
+    return _json({"table": {"id": table.id, "code": table.code, "capacity": table.capacity,
+                    "menu_path": f"/menu/{business.slug}/{table.code}/"}})
 
 
 @csrf_exempt

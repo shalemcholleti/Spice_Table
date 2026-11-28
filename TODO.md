@@ -45,3 +45,10 @@
 - Connect a payment provider and signed webhook/callback for automatic payment verification before presenting payment as automatically confirmed.
 - Configure real merchant UPI VPA, per-business tax/invoice details, and validate them for the relevant jurisdiction.
 - Add production monitoring, backup/restore, operational support, and security hardening before selling the service.
+
+
+## [COMPLETE] Owner editing and business naming
+- In Menu and Tables, provide separate Edit and Add options: Edit changes existing features, while Add creates new dishes or tables.
+- Let the owner edit existing menu dish name, description, category, price and dietary/featured flags; preserve availability pause/resume behavior.
+- Let the owner edit table capacity without changing its table code or QR link.
+- Add a clearly named “Name your Business” control in owner settings; saving it updates the name shown in the customer table menu.

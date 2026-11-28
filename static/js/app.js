@@ -166,7 +166,7 @@
       <h1>Bring your service into one view.</h1>
       <p>Create a demo business workspace to try table menus, orders and kitchen flow.</p>
       <form id="business-form" class="form-grid">
-        <label>Business name<input name="name" required placeholder="e.g. The Green Table"></label>
+        <label>Name your Business<input name="name" required placeholder="e.g. The Green Table"></label>
         <label>Location<input name="location" placeholder="Neighbourhood · City"></label>
         <label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="5"></label>
         <label>Average preparation (min)<input name="prep_minutes" type="number" min="5" max="120" value="18"></label>
@@ -305,18 +305,18 @@
     const items = state.data.menu || [];
     const categories = ["All", ...new Set(items.map((item) => item.category || "Other"))];
     const filtered = state.category === "All" ? items : items.filter((item) => (item.category || "Other") === state.category);
-    const action = `<button class="button button-primary" data-action="add-menu-item">${icon("plus", 16)} Add a dish</button>`;
+    const action = `<div class="heading-actions"><button class="button button-outline" data-action="edit-menu">Edit menu</button><button class="button button-primary" data-action="add-menu-item">${icon("plus", 16)} Add</button></div>`;
     return `${pageHeading("THE GUEST-FACING MENU", "Your menu, as it should be.", "Keep dishes, descriptions and prices up to date. Availability changes are reflected on the table menu.", action)}
       <div class="menu-page-note"><span>${icon("eye", 17)}</span><p>This menu is shared with every active table QR for <strong>${esc(state.business.name)}</strong>.</p><button class="text-button" data-action="open-guest">Preview as a guest ${icon("arrow", 14)}</button></div>
       <div class="section-toolbar menu-toolbar"><div class="filter-tabs">${categories.map((category) => `<button class="filter-tab ${state.category === category ? "is-selected" : ""}" data-action="filter-menu" data-category="${esc(category)}">${esc(category)}</button>`).join("")}</div><span class="sync-caption">${items.filter((item) => item.is_available).length} available · ${items.length} total</span></div>
-      <div class="menu-admin-list">${filtered.length ? filtered.map((item, index) => `<article class="menu-admin-card surface"><div class="dish-thumb dish-thumb-${index % 5}"><span>${icon(item.is_vegetarian ? "leaf" : "spark", 20)}</span></div><div class="menu-admin-copy"><span class="menu-category-label">${esc(item.category || "Other")}${item.is_vegetarian ? " · VEG" : " · NON-VEG"}</span><strong>${esc(item.name)}</strong><p>${esc(item.description)}</p></div><strong class="menu-price">${money(item.price)}</strong><span class="availability ${item.is_available ? "available" : "unavailable"}"><i></i>${item.is_available ? "Available" : "Paused"}</span><button class="button button-small ${item.is_available ? "button-ghost" : "button-outline"}" data-action="toggle-item" data-id="${item.id}" data-available="${item.is_available ? "false" : "true"}">${item.is_available ? "Pause" : "Resume"}</button></article>`).join("") : `<div class="surface menu-empty-state">${emptyState("No dishes in this section yet", "Add a dish to start building this business's QR menu.", "menu")}</div>`}</div>`;
+      <div class="menu-admin-list">${filtered.length ? filtered.map((item, index) => `<article class="menu-admin-card surface"><div class="dish-thumb dish-thumb-${index % 5}"><span>${icon(item.is_vegetarian ? "leaf" : "spark", 20)}</span></div><div class="menu-admin-copy"><span class="menu-category-label">${esc(item.category || "Other")}${item.is_vegetarian ? " · VEG" : " · NON-VEG"}</span><strong>${esc(item.name)}</strong><p>${esc(item.description)}</p></div><strong class="menu-price">${money(item.price)}</strong><span class="availability ${item.is_available ? "available" : "unavailable"}"><i></i>${item.is_available ? "Available" : "Paused"}</span><button class="button button-small button-outline" data-action="edit-menu-item" data-id="${item.id}">Edit</button><button class="button button-small ${item.is_available ? "button-ghost" : "button-outline"}" data-action="toggle-item" data-id="${item.id}" data-available="${item.is_available ? "false" : "true"}">${item.is_available ? "Pause" : "Resume"}</button></article>`).join("") : `<div class="surface menu-empty-state">${emptyState("No dishes in this section yet", "Add a dish to start building this business's QR menu.", "menu")}</div>`}</div>`;
   }
 
   function renderTables() {
     const tables = state.data.tables || [];
     const occupied = tables.filter((table) => table.occupancy === "occupied").length;
     const openRequests = tables.reduce((total, table) => total + table.waiter_calls.length, 0);
-    return `${pageHeading("TABLE SERVICE", "Every table, at a glance.", "See which tables are empty or occupied, how each order is progressing, and exactly where a guest needs help.", `<button class="button button-primary" data-action="add-table">${icon("plus", 16)} Add a table</button>`)}
+    return `${pageHeading("TABLE SERVICE", "Every table, at a glance.", "See which tables are empty or occupied, how each order is progressing, and exactly where a guest needs help.", `<div class="heading-actions"><button class="button button-outline" data-action="edit-tables">Edit tables</button><button class="button button-primary" data-action="add-table">${icon("plus", 16)} Add</button></div>`)}
       <div class="qr-intro"><div class="qr-intro-mark">${icon("qr", 26)}</div><div><strong>${occupied} occupied · ${tables.length - occupied} empty</strong><p>Each table keeps its own scannable menu QR; occupancy and waiter requests update with the live order state.</p></div><span class="qr-table-count">${openRequests} waiter ${openRequests === 1 ? "request" : "requests"}</span></div>
       <div class="table-grid">${tables.map((table, index) => tableCard(table, index)).join("")}</div>`;
   }
@@ -332,14 +332,14 @@
       : order.status === "ready" ? "Food ready · awaiting delivery"
       : order.invoice_issued ? "Food served · final bill issued" : "Food served · guest dining";
     const requests = table.waiter_calls.length ? `<div class="table-waiter-requests"><strong>${table.waiter_calls.length} waiter ${table.waiter_calls.length === 1 ? "request" : "requests"}</strong>${table.waiter_calls.map((call) => `<span>${call.note ? esc(call.note) : "Assistance requested"} · ${titleCase(call.status)}</span>`).join("")}</div>` : "";
-    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span><span class="occupancy-pill ${occupied ? "occupied" : "empty"}"><i></i>${occupied ? "Occupied" : "Empty"}</span></div><div class="table-order-state"><strong>${order ? esc(order.number) : occupied ? "Guest at table" : "Ready for guests"}</strong><span>${esc(orderState)}</span></div>${requests}<a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
+    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span><span class="occupancy-pill ${occupied ? "occupied" : "empty"}"><i></i>${occupied ? "Occupied" : "Empty"}</span></div><div class="table-order-state"><strong>${order ? esc(order.number) : occupied ? "Guest at table" : "Ready for guests"}</strong><span>${esc(orderState)}</span></div>${requests}<a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="edit-table" data-id="${table.id}" data-capacity="${table.capacity}" data-code="${esc(table.code)}">Edit</button><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
   }
 
   function renderSettings() {
     const business = state.business;
     return `${pageHeading("BUSINESS PROFILE", "Small details, smoother service.", "Set the information guests see at checkout and the settings used for this demo workspace.")}
-      <div class="settings-grid"><form id="settings-form" class="surface settings-card"><div class="surface-heading"><div><span class="eyebrow">YOUR RESTAURANT</span><h2>Business details</h2></div><span class="settings-icon">${icon("settings", 20)}</span></div>
-        <label>Business name<input name="name" maxlength="120" value="${esc(business.name)}" required></label>
+      <div class="settings-grid"><form id="settings-form" class="surface settings-card"><div class="surface-heading"><div><span class="eyebrow">BUSINESS PROFILE</span><h2>Name your Business</h2></div><span class="settings-icon">${icon("settings", 20)}</span></div>
+        <label>Name your Business<input name="name" maxlength="120" value="${esc(business.name)}" required></label>
         <label>Neighbourhood and city<input name="location" maxlength="120" value="${esc(business.location)}" placeholder="Neighbourhood · City"></label>
         <label>GSTIN<input name="gstin" maxlength="20" value="${esc(business.gstin)}" placeholder="GST registration number"></label>
         <label>UPI ID (VPA) for the invoice QR<input name="upi_vpa" maxlength="255" value="${esc(business.upi_vpa)}" placeholder="restaurant@bank" autocomplete="off" spellcheck="false"></label>
@@ -521,6 +521,18 @@
       await updateCall(button.dataset.id, button.dataset.status);
     } else if (action === "add-menu-item") {
       showAddMenuItem();
+    } else if (action === "edit-menu") {
+      state.category = "All";
+      renderOwner();
+      window.requestAnimationFrame(() => document.querySelector(".menu-admin-list")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } else if (action === "edit-menu-item") {
+      const item = (state.data.menu || []).find((row) => String(row.id) === button.dataset.id);
+      if (item) showEditMenuItem(item);
+    } else if (action === "edit-tables") {
+      renderOwner();
+      window.requestAnimationFrame(() => document.querySelector(".table-grid")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } else if (action === "edit-table") {
+      showEditTable(button.dataset);
     } else if (action === "toggle-item") {
       await toggleMenuItem(button.dataset.id, button.dataset.available === "true");
     } else if (action === "add-table") {
@@ -612,16 +624,30 @@
         toast("Thank you for sharing feedback.");
         scrollToCart();
       } catch (error) { toast(error.message, "error"); }
-    } else if (form.id === "menu-item-form") {
+    } else if (form.id === "menu-item-form" || form.id === "edit-menu-item-form") {
       const payload = Object.fromEntries(new FormData(form).entries());
       payload.price = Number(payload.price);
       payload.is_vegetarian = form.elements.is_vegetarian.checked;
       payload.featured = form.elements.featured.checked;
       try {
-        await api(`/api/menu/${encodeURIComponent(state.business.slug)}/items/`, { method: "POST", body: payload });
+        const editing = form.id === "edit-menu-item-form";
+        const url = editing
+          ? `/api/menu/${encodeURIComponent(state.business.slug)}/items/${payload.id}/`
+          : `/api/menu/${encodeURIComponent(state.business.slug)}/items/`;
+        delete payload.id;
+        await api(url, { method: editing ? "PATCH" : "POST", body: payload });
         document.getElementById("overlay-root").innerHTML = "";
         await loadOwnerData();
-        toast("Dish added to the guest menu.");
+        toast(editing ? "Dish updated on the guest menu." : "Dish added to the guest menu.");
+      } catch (error) { toast(error.message, "error"); }
+    } else if (form.id === "table-form") {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.capacity = Number(payload.capacity);
+      try {
+        await api(`/api/tables/${encodeURIComponent(state.business.slug)}/${payload.id}/`, { method: "PATCH", body: payload });
+        document.getElementById("overlay-root").innerHTML = "";
+        await loadOwnerData();
+        toast("Table details updated.");
       } catch (error) { toast(error.message, "error"); }
     }
   }
@@ -690,8 +716,15 @@
     showModal("Add a dish", `<form id="menu-item-form" class="modal-form"><label>Dish name<input name="name" required maxlength="120" placeholder="e.g. Charred cauliflower"></label><label>Description<input name="description" maxlength="280" placeholder="A little detail for your guests"></label><div class="field-row"><label>Category<input name="category" maxlength="80" placeholder="Small plates"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required placeholder="320"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" checked> Vegetarian</label><label><input name="featured" type="checkbox"> House pick</label></div><button class="button button-primary full-width" type="submit">Add to menu ${icon("arrow", 16)}</button></form>`);
   }
 
+  function showEditMenuItem(item) {
+    const category = item.category || "";
+    showModal("Edit dish", `<form id="edit-menu-item-form" class="modal-form"><input type="hidden" name="id" value="${item.id}"><label>Dish name<input name="name" required maxlength="120" value="${esc(item.name)}"></label><label>Description<input name="description" maxlength="280" value="${esc(item.description)}"></label><div class="field-row"><label>Category<input name="category" maxlength="80" value="${esc(category)}"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required value="${esc(item.price)}"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" ${item.is_vegetarian ? "checked" : ""}> Vegetarian</label><label><input name="featured" type="checkbox" ${item.featured ? "checked" : ""}> House pick</label></div><button class="button button-primary full-width" type="submit">Save dish changes ${icon("check", 16)}</button></form>`);
+  }
+  function showEditTable(data) {
+    showModal(`Edit table ${esc(data.code)}`, `<form id="table-form" class="modal-form"><input type="hidden" name="id" value="${esc(data.id)}"><label>Seats<input name="capacity" type="number" min="1" max="24" required value="${esc(data.capacity)}"></label><p class="modal-intro">The table code and QR link stay the same when you edit capacity.</p><button class="button button-primary full-width" type="submit">Save table changes ${icon("check", 16)}</button></form>`);
+  }
   function showAddBusiness() {
-    showModal("Add another business", `<p class="modal-intro">Create a separate demo workspace with its own menu, QR tables, settings and orders.</p><form id="business-form" class="modal-form"><label>Business name<input name="name" required maxlength="120" placeholder="e.g. The Green Table"></label><label>Location<input name="location" placeholder="Neighbourhood · City"></label><div class="field-row"><label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="5"></label><label>Average preparation (min)<input name="prep_minutes" type="number" min="5" max="120" value="18"></label></div><button class="button button-primary full-width" type="submit">Create business ${icon("arrow", 16)}</button></form>`);
+    showModal("Add another business", `<p class="modal-intro">Create a separate demo workspace with its own menu, QR tables, settings and orders.</p><form id="business-form" class="modal-form"><label>Name your Business<input name="name" required maxlength="120" placeholder="e.g. The Green Table"></label><label>Location<input name="location" placeholder="Neighbourhood · City"></label><div class="field-row"><label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="5"></label><label>Average preparation (min)<input name="prep_minutes" type="number" min="5" max="120" value="18"></label></div><button class="button button-primary full-width" type="submit">Create business ${icon("arrow", 16)}</button></form>`);
   }
 
   async function placeOrder(button) {

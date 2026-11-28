@@ -275,3 +275,6 @@ svg{flex:0 0 auto}
 .feedback-thanks strong{font-size:9px;color:#536b50}
 .feedback-thanks span{margin-top:3px;color:#929b8e;font-size:8px}
 @media(max-width:680px){.owner-payment-state{align-items:flex-start;flex-direction:column}.owner-payment-state .button{width:100%;justify-content:center}.payment-qr-frame img{width:142px;height:142px}}
+
+.heading-actions{display:flex;align-items:center;gap:9px}.menu-admin-card .button[data-action="edit-menu-item"]{white-space:nowrap}@media(max-width:680px){.heading-actions{gap:6px}.heading-actions .button{min-height:32px;padding:7px 10px;font-size:10px}}
+@media(max-width:680px){.menu-admin-card>.button[data-action="edit-menu-item"]{grid-column:1;grid-row:2;min-height:28px}.menu-admin-card>.button[data-action="toggle-item"]{grid-column:3;grid-row:2}.table-card-actions button[data-action="edit-table"]{font-size:8px;white-space:nowrap}}

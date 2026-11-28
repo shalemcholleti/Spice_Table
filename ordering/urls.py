@@ -11,6 +11,7 @@ urlpatterns = [
     path("api/menu/<slug:tenant_slug>/items/", views.menu_item_api, name="menu-item-api"),
     path("api/menu/<slug:tenant_slug>/items/<int:item_id>/", views.menu_item_detail_api, name="menu-item-detail-api"),
     path("api/tables/<slug:tenant_slug>/", views.tables_api, name="tables-api"),
+    path("api/tables/<slug:tenant_slug>/<int:table_id>/", views.table_detail_api, name="table-detail-api"),
     path("api/qr/<slug:tenant_slug>/<str:table_code>/", views.qr_api, name="qr-api"),
     path("api/orders/<slug:tenant_slug>/", views.orders_api, name="orders-api"),
     path("api/orders/<slug:tenant_slug>/<int:order_id>/", views.order_detail_api, name="order-detail-api"),
