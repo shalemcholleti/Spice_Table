@@ -24,6 +24,7 @@ class DiningTable(models.Model):
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="tables")
     code = models.CharField(max_length=20)
     capacity = models.PositiveSmallIntegerField(default=2)
+    is_prebooked = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -64,6 +65,43 @@ class MenuItem(models.Model):
         return self.name
 
 
+class Customer(models.Model):
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="customers")
+    name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=32)
+    email = models.EmailField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_visit_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["business", "phone"], name="unique_customer_phone_per_business")]
+
+
+class OperatingExpense(models.Model):
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="expenses")
+    description = models.CharField(max_length=160)
+    category = models.CharField(max_length=60, default="Other")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    incurred_on = models.DateField(default=timezone.localdate)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-incurred_on", "-id"]
+
+
+class StaffMember(models.Model):
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="staff")
+    name = models.CharField(max_length=120)
+    monthly_salary = models.DecimalField(max_digits=10, decimal_places=2)
+    started_on = models.DateField(default=timezone.localdate)
+    ended_on = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["name"]
+
+
 class Order(models.Model):
     STATUS_CHOICES = [(value, label) for value, label in [
         ("received", "Received"),
@@ -87,6 +125,7 @@ class Order(models.Model):
 
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="orders")
     table = models.ForeignKey(DiningTable, on_delete=models.PROTECT, related_name="orders")
+    customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name="orders")
     number = models.CharField(max_length=24)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="received")
     payment_method = models.CharField(max_length=16, choices=PAYMENT_CHOICES, default="not_selected")

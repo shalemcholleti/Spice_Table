@@ -12,6 +12,10 @@
     cart: {},
     category: "All",
     refreshBusy: false,
+    report: null,
+    reportPeriod: "month",
+    reportMonth: "",
+    ownerFormDirty: false,
   };
 
   const icons = {
@@ -110,6 +114,7 @@
   async function selectBusiness(slug, announce = true) {
     state.business = state.businesses.find((business) => business.slug === slug) || null;
     if (!state.business) return;
+    state.report = null;
     localStorage.setItem("spicetable-business", state.business.slug);
     await loadOwnerData(announce);
   }
@@ -121,6 +126,7 @@
       state.business = state.data.business;
       const saved = state.businesses.find((entry) => entry.slug === state.business.slug);
       if (saved) Object.assign(saved, { name: state.business.name, location: state.business.location });
+      if (state.route === "reports") await loadReports();
       renderOwner();
       if (announce) toast(`Switched to ${state.business.name}`);
     } catch (error) {
@@ -129,7 +135,7 @@
   }
 
   async function ownerRefresh() {
-    if (state.business && !state.refreshBusy && !app.classList.contains("guest-mode")) {
+    if (state.business && !state.refreshBusy && !state.ownerFormDirty && !document.querySelector(".modal-backdrop") && !app.classList.contains("guest-mode")) {
       state.refreshBusy = true;
       try {
         const previousOrders = state.data?.orders || [];
@@ -137,7 +143,8 @@
         notifyOwnerPayments(previousOrders, nextData.orders || []);
         state.data = nextData;
         state.business = state.data.business;
-        renderOwner();
+        if (state.route === "reports") await loadReports();
+        if (!state.ownerFormDirty && !document.querySelector(".modal-backdrop")) renderOwner();
       } catch (_) {
         // A temporary refresh failure should not replace the working screen.
       } finally {
@@ -184,13 +191,13 @@
   const navItems = [
     ["overview", "Overview", "overview"], ["orders", "Live orders", "orders"],
     ["kitchen", "Kitchen screen", "kitchen"], ["menu", "Menu", "menu"],
-    ["tables", "Tables", "tables"], ["settings", "Business settings", "settings"],
+    ["tables", "Tables", "tables"], ["reports", "Reports", "reports"], ["settings", "Business settings", "settings"],
   ];
 
   function renderOwner() {
     if (!state.data || !state.business) return;
     app.className = "owner-mode";
-    const pageTitle = { overview: "The service desk", orders: "Orders in motion", kitchen: "Kitchen screen", menu: "Menu studio", tables: "Tables", settings: "Business settings" }[state.route] || "The service desk";
+    const pageTitle = { overview: "The service desk", orders: "Orders in motion", kitchen: "Kitchen screen", menu: "Menu studio", tables: "Tables", reports: "Reports", settings: "Business settings" }[state.route] || "The service desk";
     app.innerHTML = `
       <aside class="sidebar">
         <div class="sidebar-brand">${logo()}<span class="sidebar-caption">SERVICE DESK</span></div>
@@ -218,6 +225,7 @@
       case "kitchen": return renderKitchen();
       case "menu": return renderMenu();
       case "tables": return renderTables();
+      case "reports": return renderReports();
       case "settings": return renderSettings();
       default: return renderOverview();
     }
@@ -225,6 +233,38 @@
 
   function pageHeading(eyebrow, heading, subline, action = "") {
     return `<div class="page-heading"><div><span class="eyebrow">${eyebrow}</span><h1>${heading}</h1><p>${subline}</p></div>${action ? `<div class="heading-action">${action}</div>` : ""}</div>`;
+  }
+
+  function renderReports() {
+    const report = state.report;
+    if (!report) return `${pageHeading("OWNER REPORTS", "A clearer view of the business.", "Weekly and monthly sales use confirmed paid orders only.")}<div class="surface report-loading">${esc(state.reportError || "Loading report data…")}</div>`;
+    const monthSelector = state.reportPeriod === "month" ? `<label class="report-month-select">Month<select id="report-month">${report.monthly_sales.map((row) => `<option value="${esc(row.month)}" ${row.month === report.month ? "selected" : ""}>${esc(row.label)}</option>`).join("")}</select></label>` : "";
+    const maxSales = Math.max(1, ...report.monthly_sales.map((row) => row.sales));
+    const salesChange = report.sales_change_percent === null ? "No previous-period sales" : `${report.sales_change_percent > 0 ? "+" : ""}${report.sales_change_percent.toFixed(1)}% vs previous period`;
+    const trend = report.sales_direction === "increased" ? "report-up" : report.sales_direction === "decreased" ? "report-down" : "";
+    const rank = (item) => item ? `${esc(item.name)} <small>${item.quantity} sold</small>` : "No paid orders in this period";
+    const expenses = report.expenses.length ? report.expenses.map((row) => `<div class="report-list-row"><div><strong>${esc(row.description)}</strong><small>${esc(row.category)} · ${esc(row.incurred_on)}</small></div><strong>${money(row.amount)} <button class="icon-button report-delete" aria-label="Delete expense" title="Delete expense" data-action="delete-expense" data-id="${row.id}">×</button></strong></div>`).join("") : `<p class="report-empty">No expenses recorded in this period yet.</p>`;
+    const staff = report.staff.length ? report.staff.map((worker) => `<div class="report-list-row"><div><strong>${esc(worker.name)}</strong><small>Monthly salary</small></div><strong>${money(worker.monthly_salary)} <button class="icon-button report-delete" aria-label="Remove ${esc(worker.name)}" title="Remove worker" data-action="remove-staff" data-id="${worker.id}">×</button></strong></div>`).join("") : `<p class="report-empty">No active workers yet.</p>`;
+    const customerRows = (rows) => rows.length ? rows.map((customer) => `<div class="report-list-row"><div><strong>${esc(customer.name)}</strong><small>${esc(customer.phone)} · ${customer.visits} paid visit${customer.visits === 1 ? "" : "s"}</small></div><span class="report-customer-last">${customer.days_since_visit}d ago</span></div>`).join("") : `<p class="report-empty">No matching customer records yet.</p>`;
+    return `${pageHeading("OWNER REPORTS", "A clearer view of the business.", "Sales include confirmed paid orders. Expenses include prorated active salaries for the selected dates.")}
+      <div class="report-toolbar"><span>Show report</span><div class="filter-tabs"><button class="filter-tab ${state.reportPeriod === "week" ? "is-selected" : ""}" data-action="report-period" data-period="week">Weekly</button><button class="filter-tab ${state.reportPeriod === "month" ? "is-selected" : ""}" data-action="report-period" data-period="month">Monthly</button></div>${monthSelector}<small>${esc(report.start)} – ${esc(report.end)}</small></div>
+      <section class="report-metrics"><article class="surface report-metric"><span class="eyebrow">PAID SALES · ${state.reportPeriod.toUpperCase()}</span><strong>${money(report.sales)}</strong><small class="${trend}">${esc(salesChange)}</small></article><article class="surface report-metric"><span class="eyebrow">MOST ORDERED</span><strong>${rank(report.most_ordered)}</strong></article><article class="surface report-metric"><span class="eyebrow">LEAST ORDERED</span><strong>${rank(report.least_ordered)}</strong></article><article class="surface report-metric"><span class="eyebrow">EXPENDITURE · PERIOD</span><strong>${money(report.total_expenses)}</strong><small>Includes ${money(report.salary_expenses)} prorated salaries</small></article></section>
+      <section class="report-main-grid"><article class="surface report-panel"><div class="surface-heading"><div><span class="eyebrow">LAST SIX MONTHS</span><h2>Sales by month</h2></div></div><div class="sales-chart">${report.monthly_sales.map((row) => `<div class="sales-bar-column"><strong>${money(row.sales)}</strong><div class="sales-bar-track"><i style="height:${Math.max(5, row.sales / maxSales * 100)}%"></i></div><small>${esc(row.label)}</small></div>`).join("")}</div><div class="report-comparison"><span>Current period</span><strong>${money(report.sales)}</strong><span>Previous comparable period</span><strong>${money(report.previous_sales)}</strong><b class="${trend}">${esc(salesChange)}</b></div></article><article class="surface report-panel"><div class="surface-heading"><div><span class="eyebrow">COST CONTROL</span><h2>Expenses for this period</h2></div></div><div class="expense-breakdown"><span>Recorded expenses</span><strong>${money(report.operating_expenses)}</strong><span>Active worker salaries (prorated)</span><strong>${money(report.salary_expenses)}</strong><span>Total expenditure</span><strong>${money(report.total_expenses)}</strong></div><form id="expense-form" class="report-form"><label>Description<input name="description" required maxlength="160" placeholder="Produce, utilities…"></label><div class="field-row"><label>Category<input name="category" maxlength="60" placeholder="Supplies"></label><label>Amount (₹)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="1200"></label></div><label>Date<input name="incurred_on" type="date" max="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}" required></label><button class="button button-primary button-small" type="submit">Add expense ${icon("plus", 14)}</button></form><div class="report-list">${expenses}</div></article></section>
+      <section class="report-main-grid report-lower-grid"><article class="surface report-panel"><div class="surface-heading"><div><span class="eyebrow">TEAM PAYROLL</span><h2>Workers & monthly salary</h2></div><strong class="report-subtotal">${money(report.staff.reduce((sum, row) => sum + row.monthly_salary, 0))}<small>monthly total</small></strong></div><form id="staff-form" class="report-form report-form-inline"><label>Worker name<input name="name" required maxlength="120" placeholder="Full name"></label><label>Monthly salary (₹)<input name="monthly_salary" type="number" min="0.01" step="0.01" required placeholder="18000"></label><button class="button button-primary button-small" type="submit">Add worker ${icon("plus", 14)}</button></form><div class="report-list">${staff}</div><p class="report-footnote">Removing a worker stops future salary accrual but preserves the worker’s active dates for historical reports.</p></article><article class="surface report-panel"><div class="surface-heading"><div><span class="eyebrow">CUSTOMER RETENTION</span><h2>Repeat customers</h2></div><strong class="report-count">${report.repeat_customer_count}</strong></div><p class="report-footnote">${report.customer_count} customer records · repeat means 2 or more paid visits.</p><div class="report-list">${customerRows(report.repeat_customers)}</div></article></section>
+      <section class="surface report-panel lapsed-panel"><div class="surface-heading"><div><span class="eyebrow">WIN-BACK LIST</span><h2>Customers who haven’t returned</h2></div><strong class="report-count">${report.lapsed_customer_count}</strong></div><p class="report-footnote">Lapsed means no paid visit in at least ${report.lapsed_days} days.</p><div class="report-customer-grid">${customerRows(report.lapsed_customers)}</div></section>`;
+  }
+
+  async function loadReports() {
+    if (!state.business) return;
+    state.reportError = "";
+    try {
+      const monthQuery = state.reportPeriod === "month" && state.reportMonth ? `&month=${encodeURIComponent(state.reportMonth)}` : "";
+      state.report = await api(`/api/reports/${encodeURIComponent(state.business.slug)}/?period=${encodeURIComponent(state.reportPeriod)}${monthQuery}`);
+      if (state.reportPeriod === "month") state.reportMonth = state.report.month;
+    } catch (error) {
+      state.report = null;
+      state.reportError = error.message || "Report data could not be loaded.";
+    }
   }
 
   function renderOverview() {
@@ -332,7 +372,7 @@
       : order.status === "ready" ? "Food ready · awaiting delivery"
       : order.invoice_issued ? "Food served · final bill issued" : "Food served · guest dining";
     const requests = table.waiter_calls.length ? `<div class="table-waiter-requests"><strong>${table.waiter_calls.length} waiter ${table.waiter_calls.length === 1 ? "request" : "requests"}</strong>${table.waiter_calls.map((call) => `<span>${call.note ? esc(call.note) : "Assistance requested"} · ${titleCase(call.status)}</span>`).join("")}</div>` : "";
-    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span><span class="occupancy-pill ${occupied ? "occupied" : "empty"}"><i></i>${occupied ? "Occupied" : "Empty"}</span></div><div class="table-order-state"><strong>${order ? esc(order.number) : occupied ? "Guest at table" : "Ready for guests"}</strong><span>${esc(orderState)}</span></div>${requests}<a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="edit-table" data-id="${table.id}" data-capacity="${table.capacity}" data-code="${esc(table.code)}">Edit</button><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
+    return `<article class="table-card surface"><div class="table-card-head"><span class="table-tag">${esc(table.code)}</span><span class="table-capacity">${table.capacity} seats</span>${table.is_prebooked ? `<span class="occupancy-pill prebooked">Prebooked</span>` : ""}<span class="occupancy-pill ${occupied ? "occupied" : "empty"}"><i></i>${occupied ? "Occupied" : "Empty"}</span></div><div class="table-order-state"><strong>${order ? esc(order.number) : occupied ? "Guest at table" : "Ready for guests"}</strong><span>${esc(orderState)}</span></div>${requests}<a class="qr-frame" href="${esc(menuUrl)}" target="_blank" rel="noopener" aria-label="Open menu for ${esc(table.code)}"><img src="${esc(qr)}" alt="Scannable menu QR for ${esc(state.business.name)}, ${esc(table.code)}" loading="lazy"><span class="qr-center">${brandMark()}</span></a><div class="table-card-info"><strong>${esc(table.code)} · ${index % 2 === 0 ? "Window side" : "Dining room"}</strong><span>Opens the live guest menu</span></div><div class="table-card-actions"><button class="button button-outline button-small" data-action="edit-table" data-id="${table.id}" data-capacity="${table.capacity}" data-prebooked="${table.is_prebooked}" data-code="${esc(table.code)}">Edit</button><button class="button button-outline button-small" data-action="copy-menu" data-url="${esc(menuUrl)}">${icon("copy", 14)} Copy link</button><a class="button button-primary button-small" href="${esc(qr)}" download="spicetable-${esc(state.business.slug)}-${esc(table.code)}.svg">Download QR ${icon("arrow", 14)}</a></div></article>`;
   }
 
   function renderSettings() {
@@ -369,7 +409,17 @@
       } catch (_) {
         sessionStorage.removeItem(state.guest.orderStorageKey);
       }
+      if (!state.guest.savedOrderId) {
+        const current = await api(`/api/orders/${encodeURIComponent(slug)}/table/${encodeURIComponent(table.code)}/current/`);
+        if (current.order) {
+          state.guest.savedOrderId = Number(current.order.id);
+          state.guest.wifiPassword = String(current.wifi_password || "");
+          sessionStorage.setItem(state.guest.orderStorageKey, JSON.stringify({ id: current.order.id, wifi_password: current.wifi_password || "" }));
+          await refreshGuestOrder();
+        }
+      }
       renderGuest();
+      if (state.guest.currentOrder?.status === "served" && !state.guest.currentOrder.invoice_issued) await requestInvoice();
       window.setInterval(guestTick, 1000);
       window.setInterval(refreshGuestOrder, 8000);
     } catch (error) {
@@ -400,7 +450,7 @@
         return;
       }
       const previous = state.guest.currentOrder;
-      const stateChanged = !previous || ["status", "payment_method", "payment_status", "invoice_issued", "invoice_number", "feedback_submitted", "business_upi_configured", "payment_qr_demo"].some((key) => previous[key] !== order[key]);
+      const stateChanged = !previous || ["status", "payment_method", "payment_status", "invoice_issued", "invoice_number", "feedback_submitted", "customer_saved", "business_upi_configured", "payment_qr_demo"].some((key) => previous[key] !== order[key]);
       state.guest.currentOrder = order;
       state.guest.savedOrderId = order.id;
       state.guest.remainingSeconds = order.remaining_minutes * 60;
@@ -471,6 +521,7 @@
 
   function renderGuestPayment(order) {
     if (order.payment_status === "paid") {
+      if (!order.customer_saved) return `<form id="customer-form" class="feedback-form customer-capture-form"><span class="eyebrow">KEEP YOUR VISIT ON RECORD</span><strong>Save your customer details</strong><p>Your name and phone help ${esc(state.guestMenu.business.name)} recognise repeat visits. Details are stored only in this business workspace.</p><label>Name<input name="name" required maxlength="120" autocomplete="name" placeholder="Your name"></label><label>Phone<input name="phone" type="tel" required minlength="7" maxlength="20" pattern="\\+?[0-9\\s().-]{7,20}" autocomplete="tel" placeholder="e.g. +91 98765 43210"></label><label>Email <small>(optional)</small><input name="email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com"></label><button class="button button-primary full-width" type="submit">Save details ${icon("arrow", 15)}</button></form>`;
       if (order.feedback_submitted) return `<div class="feedback-thanks"><span class="feedback-check">${icon("check", 17)}</span><div><strong>Thank you for your feedback.</strong><span>Your response has been shared with the team.</span></div></div>`;
       return `<form id="feedback-form" class="feedback-form"><span class="eyebrow">HOW WAS YOUR VISIT?</span><strong>Your feedback helps the team.</strong><label>Rating<select name="rating" required><option value="">Choose a rating</option><option value="5">5 · Excellent</option><option value="4">4 · Very good</option><option value="3">3 · Good</option><option value="2">2 · Could be better</option><option value="1">1 · Not good</option></select></label><label>Anything you’d like us to know?<textarea name="comment" maxlength="500" placeholder="Tell us about the food or service…"></textarea></label><button class="button button-primary full-width" type="submit">Send feedback ${icon("arrow", 15)}</button></form>`;
     }
@@ -497,8 +548,10 @@
     if (!button) return;
     const action = button.dataset.action;
     if (action === "navigate") {
+      state.ownerFormDirty = false;
       state.route = button.dataset.route || "overview";
       state.category = "All";
+      if (state.route === "reports") await loadReports();
       renderOwner();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else if (action === "open-guest") {
@@ -513,6 +566,14 @@
       button.classList.add("is-selected");
       const filter = button.dataset.filter;
       document.querySelectorAll(".order-card").forEach((card) => { card.hidden = !card.querySelector(`.status-${filter}`); });
+    } else if (action === "report-period") {
+      state.reportPeriod = button.dataset.period === "week" ? "week" : "month";
+      await loadReports();
+      renderOwner();
+    } else if (action === "delete-expense") {
+      await deleteExpense(button.dataset.id);
+    } else if (action === "remove-staff") {
+      await removeStaff(button.dataset.id);
     } else if (action === "advance-order") {
       await updateOrder(button.dataset.id, button.dataset.status);
     } else if (action === "confirm-payment") {
@@ -533,6 +594,8 @@
       window.requestAnimationFrame(() => document.querySelector(".table-grid")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } else if (action === "edit-table") {
       showEditTable(button.dataset);
+    } else if (action === "remove-table") {
+      await removeTable(button.dataset.id);
     } else if (action === "toggle-item") {
       await toggleMenuItem(button.dataset.id, button.dataset.available === "true");
     } else if (action === "add-table") {
@@ -544,8 +607,14 @@
       showAddBusiness();
     } else if (action === "close-modal") {
       const backdrop = event.target.closest(".modal-backdrop");
-      if (button === event.target || !button.classList.contains("modal-card")) document.getElementById("overlay-root").innerHTML = "";
-      if (backdrop && !event.target.closest(".modal-card")) document.getElementById("overlay-root").innerHTML = "";
+      if (button === event.target || !button.classList.contains("modal-card")) {
+        document.getElementById("overlay-root").innerHTML = "";
+        state.ownerFormDirty = false;
+      }
+      if (backdrop && !event.target.closest(".modal-card")) {
+        document.getElementById("overlay-root").innerHTML = "";
+        state.ownerFormDirty = false;
+      }
     } else if (action === "guest-category") {
       state.category = button.dataset.category || "All";
       renderGuest();
@@ -609,6 +678,7 @@
       payload.prep_minutes = Number(payload.prep_minutes);
       try {
         await api(`/api/settings/${encodeURIComponent(state.business.slug)}/`, { method: "PATCH", body: payload });
+        state.ownerFormDirty = false;
         await loadOwnerData();
         toast("Business details saved.");
       } catch (error) { toast(error.message, "error"); }
@@ -624,11 +694,43 @@
         toast("Thank you for sharing feedback.");
         scrollToCart();
       } catch (error) { toast(error.message, "error"); }
+    } else if (form.id === "customer-form") {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      try {
+        const order = state.guest?.currentOrder;
+        if (!order) return;
+        await api(`/api/orders/${encodeURIComponent(state.guest.slug)}/${order.id}/customer/`, { method: "POST", body: payload });
+        state.guest.currentOrder = { ...order, customer_saved: true };
+        renderGuest();
+        toast("Your customer record has been saved.");
+        scrollToCart();
+      } catch (error) { toast(error.message, "error"); }
+    } else if (form.id === "expense-form") {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.amount = Number(payload.amount);
+      try {
+        await api(`/api/expenses/${encodeURIComponent(state.business.slug)}/`, { method: "POST", body: payload });
+        state.ownerFormDirty = false;
+        await loadReports();
+        renderOwner();
+        toast("Expense added to this business’s records.");
+      } catch (error) { toast(error.message, "error"); }
+    } else if (form.id === "staff-form") {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.monthly_salary = Number(payload.monthly_salary);
+      try {
+        await api(`/api/staff/${encodeURIComponent(state.business.slug)}/`, { method: "POST", body: payload });
+        state.ownerFormDirty = false;
+        await loadReports();
+        renderOwner();
+        toast("Worker added with a monthly salary.");
+      } catch (error) { toast(error.message, "error"); }
     } else if (form.id === "menu-item-form" || form.id === "edit-menu-item-form") {
       const payload = Object.fromEntries(new FormData(form).entries());
       payload.price = Number(payload.price);
       payload.is_vegetarian = form.elements.is_vegetarian.checked;
       payload.featured = form.elements.featured.checked;
+      if (form.elements.is_available) payload.is_available = form.elements.is_available.checked;
       try {
         const editing = form.id === "edit-menu-item-form";
         const url = editing
@@ -637,15 +739,18 @@
         delete payload.id;
         await api(url, { method: editing ? "PATCH" : "POST", body: payload });
         document.getElementById("overlay-root").innerHTML = "";
+        state.ownerFormDirty = false;
         await loadOwnerData();
         toast(editing ? "Dish updated on the guest menu." : "Dish added to the guest menu.");
       } catch (error) { toast(error.message, "error"); }
     } else if (form.id === "table-form") {
       const payload = Object.fromEntries(new FormData(form).entries());
       payload.capacity = Number(payload.capacity);
+      payload.is_prebooked = form.elements.is_prebooked.checked;
       try {
         await api(`/api/tables/${encodeURIComponent(state.business.slug)}/${payload.id}/`, { method: "PATCH", body: payload });
         document.getElementById("overlay-root").innerHTML = "";
+        state.ownerFormDirty = false;
         await loadOwnerData();
         toast("Table details updated.");
       } catch (error) { toast(error.message, "error"); }
@@ -653,13 +758,19 @@
   }
 
   async function handleChange(event) {
+    if (event.target.closest("form") && !app.classList.contains("guest-mode")) state.ownerFormDirty = true;
     if (event.target.id === "business-select") {
       await selectBusiness(event.target.value, true);
+    } else if (event.target.id === "report-month") {
+      state.reportMonth = event.target.value;
+      await loadReports();
+      renderOwner();
     }
   }
 
   function handleInput(event) {
     if (event.target.id === "guest-note" && state.guest) state.guest.notes = event.target.value;
+    if (event.target.closest("form") && !app.classList.contains("guest-mode")) state.ownerFormDirty = true;
   }
 
   function scrollToCart() {
@@ -718,10 +829,10 @@
 
   function showEditMenuItem(item) {
     const category = item.category || "";
-    showModal("Edit dish", `<form id="edit-menu-item-form" class="modal-form"><input type="hidden" name="id" value="${item.id}"><label>Dish name<input name="name" required maxlength="120" value="${esc(item.name)}"></label><label>Description<input name="description" maxlength="280" value="${esc(item.description)}"></label><div class="field-row"><label>Category<input name="category" maxlength="80" value="${esc(category)}"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required value="${esc(item.price)}"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" ${item.is_vegetarian ? "checked" : ""}> Vegetarian</label><label><input name="featured" type="checkbox" ${item.featured ? "checked" : ""}> House pick</label></div><button class="button button-primary full-width" type="submit">Save dish changes ${icon("check", 16)}</button></form>`);
+    showModal("Edit dish", `<form id="edit-menu-item-form" class="modal-form"><input type="hidden" name="id" value="${item.id}"><label>Dish name<input name="name" required maxlength="120" value="${esc(item.name)}"></label><label>Description<input name="description" maxlength="280" value="${esc(item.description)}"></label><div class="field-row"><label>Category<input name="category" maxlength="80" value="${esc(category)}"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required value="${esc(item.price)}"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" ${item.is_vegetarian ? "checked" : ""}> Vegetarian</label><label><input name="featured" type="checkbox" ${item.featured ? "checked" : ""}> House pick</label><label><input name="is_available" type="checkbox" ${item.is_available ? "checked" : ""}> Available to order</label></div><button class="button button-primary full-width" type="submit">Save dish changes ${icon("check", 16)}</button></form>`);
   }
   function showEditTable(data) {
-    showModal(`Edit table ${esc(data.code)}`, `<form id="table-form" class="modal-form"><input type="hidden" name="id" value="${esc(data.id)}"><label>Seats<input name="capacity" type="number" min="1" max="24" required value="${esc(data.capacity)}"></label><p class="modal-intro">The table code and QR link stay the same when you edit capacity.</p><button class="button button-primary full-width" type="submit">Save table changes ${icon("check", 16)}</button></form>`);
+    showModal(`Edit table ${esc(data.code)}`, `<form id="table-form" class="modal-form"><input type="hidden" name="id" value="${esc(data.id)}"><label>Seats<input name="capacity" type="number" min="1" max="24" required value="${esc(data.capacity)}"></label><label class="checkbox-row"><input name="is_prebooked" type="checkbox" ${data.prebooked === "true" ? "checked" : ""}> Mark as prebooked</label><p class="modal-intro">The table code and QR link stay the same when you edit capacity.</p><button class="button button-primary full-width" type="submit">Save table changes ${icon("check", 16)}</button><button class="button button-outline full-width" type="button" data-action="remove-table" data-id="${esc(data.id)}">Remove table</button></form>`);
   }
   function showAddBusiness() {
     showModal("Add another business", `<p class="modal-intro">Create a separate demo workspace with its own menu, QR tables, settings and orders.</p><form id="business-form" class="modal-form"><label>Name your Business<input name="name" required maxlength="120" placeholder="e.g. The Green Table"></label><label>Location<input name="location" placeholder="Neighbourhood · City"></label><div class="field-row"><label>Sample GST rate (%)<input name="gst_rate" type="number" min="0" max="30" step="0.01" value="5"></label><label>Average preparation (min)<input name="prep_minutes" type="number" min="5" max="120" value="18"></label></div><button class="button button-primary full-width" type="submit">Create business ${icon("arrow", 16)}</button></form>`);
@@ -797,6 +908,35 @@
       await api(`/api/orders/${encodeURIComponent(state.business.slug)}/${id}/payment/confirm/`, { method: "POST", body: {} });
       await loadOwnerData();
       toast(`Payment confirmed for ${order?.table_code || "the table"} · ${order?.number || "order"}.`);
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function deleteExpense(id) {
+    try {
+      await api(`/api/expenses/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "DELETE" });
+      await loadReports();
+      renderOwner();
+      toast("Expense removed.");
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function removeTable(id) {
+    if (!window.confirm("Remove this table from the active table list? Existing orders and records will be preserved.")) return;
+    try {
+      await api(`/api/tables/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "DELETE" });
+      document.getElementById("overlay-root").innerHTML = "";
+      state.ownerFormDirty = false;
+      await loadOwnerData();
+      toast("Table removed. Historical orders were kept.");
+    } catch (error) { toast(error.message, "error"); }
+  }
+
+  async function removeStaff(id) {
+    try {
+      await api(`/api/staff/${encodeURIComponent(state.business.slug)}/${id}/`, { method: "DELETE" });
+      await loadReports();
+      renderOwner();
+      toast("Worker removed; historical salary reporting is retained.");
     } catch (error) { toast(error.message, "error"); }
   }
 

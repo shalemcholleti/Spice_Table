@@ -199,6 +199,34 @@ class OrderingApiTests(TestCase):
         guest_menu = self.client.get(f"/api/menu/{self.business.slug}/")
         self.assertEqual(guest_menu.json()["business"]["name"], "Updated restaurant name")
 
+    def test_menu_edit_updates_price_and_availability_for_guest_menu(self):
+        item = self.business.menu_items.filter(is_available=True).first()
+        response = self.client.patch(f"/api/menu/{self.business.slug}/items/{item.id}/",
+                                     data=json.dumps({"price": 455.50, "is_available": False}),
+                                     content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["item"]["price"], 455.5)
+        self.assertFalse(response.json()["item"]["is_available"])
+        guest_items = [dish for category in self.client.get(f"/api/menu/{self.business.slug}/").json()["categories"] for dish in category["items"]]
+        self.assertNotIn(item.id, [dish["id"] for dish in guest_items])
+
+    def test_table_can_be_prebooked_and_removed_without_deleting_history(self):
+        table = self.business.tables.get(code="T08")
+        updated = self.client.patch(f"/api/tables/{self.business.slug}/{table.id}/",
+                                    data=json.dumps({"capacity": 4, "is_prebooked": True}),
+                                    content_type="application/json")
+        self.assertEqual(updated.status_code, 200)
+        self.assertTrue(updated.json()["table"]["is_prebooked"])
+        removed = self.client.delete(f"/api/tables/{self.business.slug}/{table.id}/")
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(self.business.tables.filter(id=table.id, is_active=True).exists())
+        self.assertTrue(self.business.tables.filter(id=table.id, is_active=False).exists())
+
+    def test_table_with_active_order_cannot_be_removed(self):
+        table = self.business.tables.get(code="T01")
+        response = self.client.delete(f"/api/tables/{self.business.slug}/{table.id}/")
+        self.assertEqual(response.status_code, 409)
+
     def test_table_edit_rejects_capacity_outside_supported_range(self):
         table = self.business.tables.first()
         response = self.client.patch(
@@ -228,3 +256,117 @@ class OrderingApiTests(TestCase):
         qr = self.client.get(f"/api/qr/{self.business.slug}/T01/", {"url": qr_url})
         self.assertEqual(qr.status_code, 200)
         self.assertEqual(qr["Content-Type"], "image/svg+xml; charset=utf-8")
+
+    def test_table_qr_recovers_the_current_order_and_keeps_the_lookup_tenant_scoped(self):
+        item = self.business.menu_items.filter(is_available=True).first()
+        order = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T08", "items": [{"item_id": item.id, "quantity": 1}],
+        }).json()["order"]
+        recovered = self.client.get(f"/api/orders/{self.business.slug}/table/T08/current/")
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json()["order"]["id"], order["id"])
+        self.assertNotIn("phone", json.dumps(recovered.json()))
+        self.assertIsNone(self.client.get(f"/api/orders/{self.other.slug}/table/T08/current/").json()["order"])
+
+    def test_customer_details_can_only_be_saved_after_payment_and_link_to_order(self):
+        item = self.business.menu_items.filter(is_available=True).first()
+        order = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T08", "items": [{"item_id": item.id, "quantity": 1}],
+        }).json()["order"]
+        path = f"/api/orders/{self.business.slug}/{order['id']}"
+        before_paid = self.post(f"{path}/customer/", {"name": "Riya", "phone": "+91 98765 43210"})
+        self.assertEqual(before_paid.status_code, 409)
+        self.client.patch(f"{path}/", data=json.dumps({"status": "served"}), content_type="application/json")
+        self.post(f"{path}/invoice/", {})
+        self.post(f"{path}/payment/", {"method": "cash"})
+        self.post(f"{path}/payment/confirm/", {})
+        saved = self.post(f"{path}/customer/", {
+            "name": "Riya", "phone": "+91 98765 43210", "email": "riya@example.com",
+        })
+        self.assertEqual(saved.status_code, 201)
+        self.assertTrue(saved.json()["customer_saved"])
+        customer = self.business.customers.get(phone="+919876543210")
+        self.assertEqual(customer.name, "Riya")
+        self.assertEqual(customer.orders.count(), 1)
+        self.assertEqual(self.post(f"{path}/customer/", {"name": "Riya", "phone": "invalid"}).status_code, 400)
+
+    def test_reports_include_paid_item_totals_expenses_salary_and_retention(self):
+        from datetime import timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from ordering.models import Customer, OrderLine, OperatingExpense, StaffMember
+
+        table = self.business.tables.get(code="T08")
+        items = list(self.business.menu_items.filter(is_available=True).order_by("id")[:2])
+        now = timezone.now()
+        repeat = Customer.objects.create(business=self.business, name="Repeat Guest", phone="5551112222",
+                                         last_visit_at=now - timedelta(days=8))
+        for index, quantity in enumerate((2, 1)):
+            order = Order.objects.create(
+                business=self.business, table=table, customer=repeat, number=f"ST-REPORT-{index}",
+                status="served", payment_method="cash", payment_status="paid", total=Decimal("110.00"),
+                payment_completed_at=now, invoice_issued_at=now,
+            )
+            OrderLine.objects.create(order=order, item=items[0], item_name=items[0].name,
+                                     quantity=quantity, unit_price=items[0].price)
+            if index == 0:
+                OrderLine.objects.create(order=order, item=items[1], item_name=items[1].name,
+                                         quantity=1, unit_price=items[1].price)
+        lapsed = Customer.objects.create(business=self.business, name="Lapsed Guest", phone="5559998888",
+                                         last_visit_at=now - timedelta(days=61))
+        old = Order.objects.create(
+            business=self.business, table=table, customer=lapsed, number="ST-REPORT-OLD", status="served",
+            payment_method="cash", payment_status="paid", total=Decimal("20.00"),
+            payment_completed_at=now - timedelta(days=90), invoice_issued_at=now - timedelta(days=90),
+        )
+        OrderLine.objects.create(order=old, item=items[1], item_name=items[1].name, quantity=1, unit_price=items[1].price)
+        OperatingExpense.objects.create(business=self.business, description="Produce", category="Supplies",
+                                        amount=Decimal("500.00"), incurred_on=timezone.localdate())
+        StaffMember.objects.create(business=self.business, name="Asha", monthly_salary=Decimal("31000.00"),
+                                   started_on=timezone.localdate().replace(day=1))
+        report = self.client.get(f"/api/reports/{self.business.slug}/?period=month").json()
+        self.assertEqual(report["sales"], 220.0)
+        self.assertEqual(report["most_ordered"], {"name": items[0].name, "quantity": 3})
+        self.assertEqual(report["least_ordered"]["name"], items[1].name)
+        self.assertEqual(report["operating_expenses"], 500.0)
+        self.assertGreater(report["salary_expenses"], 0)
+        self.assertEqual(report["repeat_customer_count"], 1)
+        self.assertEqual(report["lapsed_customer_count"], 1)
+        self.assertEqual(report["lapsed_customers"][0]["days_since_visit"], 61)
+        self.assertEqual(self.client.get(f"/api/reports/{self.other.slug}/?period=month").json()["sales"], 0)
+
+    def test_historical_month_report_retains_removed_worker_salary_and_expenses(self):
+        from datetime import datetime, time, timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from ordering.models import OperatingExpense, StaffMember
+
+        today = timezone.localdate()
+        month_end = today.replace(day=1) - timedelta(days=1)
+        month_start = month_end.replace(day=1)
+        paid_at = timezone.make_aware(datetime.combine(month_end, time(12, 0)))
+        Order.objects.create(business=self.business, table=self.business.tables.get(code="T08"),
+                             number="ST-HISTORIC-1", status="served", payment_method="cash",
+                             payment_status="paid", total=Decimal("123.00"), payment_completed_at=paid_at,
+                             invoice_issued_at=paid_at)
+        OperatingExpense.objects.create(business=self.business, description="Utilities", category="Bills",
+                                        amount=Decimal("200.00"), incurred_on=month_start)
+        worker = StaffMember.objects.create(business=self.business, name="Former worker",
+                                            monthly_salary=Decimal("31000.00"), started_on=month_start, ended_on=today)
+        month = month_start.strftime("%Y-%m")
+        report = self.client.get(f"/api/reports/{self.business.slug}/?period=month&month={month}").json()
+        self.assertEqual(report["month"], month)
+        self.assertEqual(report["sales"], 123.0)
+        self.assertEqual(report["operating_expenses"], 200.0)
+        self.assertEqual(report["salary_expenses"], 31000.0)
+        self.assertFalse(self.business.staff.filter(id=worker.id, ended_on__isnull=True).exists())
+
+    def test_worker_removal_is_soft_and_tenant_scoped(self):
+        staff = self.post(f"/api/staff/{self.business.slug}/", {
+            "name": "Worker", "monthly_salary": 25000,
+        }).json()["staff"]
+        self.assertEqual(self.client.delete(f"/api/staff/{self.other.slug}/{staff['id']}/").status_code, 404)
+        removed = self.client.delete(f"/api/staff/{self.business.slug}/{staff['id']}/")
+        self.assertEqual(removed.status_code, 200)
+        self.assertTrue(removed.json()["historical_salary_preserved"])
+        self.assertIsNotNone(self.business.staff.get(id=staff["id"]).ended_on)

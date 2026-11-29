@@ -1,7 +1,8 @@
 import json
 import re
 import uuid
-from datetime import timedelta
+from calendar import monthrange
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
 from urllib.parse import urlencode, urlparse
@@ -9,7 +10,7 @@ from urllib.parse import urlencode, urlparse
 import qrcode
 from qrcode.image.svg import SvgPathImage
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -17,7 +18,7 @@ from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from .models import Business, DiningTable, Feedback, MenuCategory, MenuItem, Order, OrderLine, WaiterCall
+from .models import Business, Customer, DiningTable, Feedback, MenuCategory, MenuItem, OperatingExpense, Order, OrderLine, StaffMember, WaiterCall
 
 CENT = Decimal("0.01")
 
@@ -69,6 +70,7 @@ def _business_data(business):
     "prep_minutes": business.prep_minutes,
         "tables": [
             {"id": table.id, "code": table.code, "capacity": table.capacity, "is_active": table.is_active,
+                 "is_prebooked": table.is_prebooked,
                  "menu_path": f"/menu/{business.slug}/{table.code}/"}
             for table in business.tables.filter(is_active=True)
         ],
@@ -99,6 +101,7 @@ def _remaining_minutes(order):
 def _order_data(order):
     return {
         "id": order.id,
+        "customer_saved": bool(order.customer_id),
         "number": order.number,
         "table_code": order.table.code,
         "status": order.status,
@@ -152,6 +155,7 @@ def _table_state_data(table):
         "id": table.id,
         "code": table.code,
         "capacity": table.capacity,
+        "is_prebooked": table.is_prebooked,
         "occupancy": "occupied" if order or waiter_requests else "empty",
         "current_order": {
             "id": order.id,
@@ -214,7 +218,7 @@ def state_api(request, tenant_slug):
     orders = sorted(orders_by_id.values(), key=lambda order: order.created_at, reverse=True)
     calls = business.waiter_calls.select_related("table", "order").filter(status__in=["open", "acknowledged"])[:30]
     today = timezone.localdate()
-    sales = business.orders.filter(created_at__date=today).exclude(status="cancelled").aggregate(total=Sum("total"))["total"] or Decimal("0.00")
+    sales = business.orders.filter(payment_status="paid", payment_completed_at__date=today).aggregate(total=Sum("total"))["total"] or Decimal("0.00")
     menu = MenuItem.objects.filter(business=business).select_related("category")
     return _json({
         "business": _business_data(business),
@@ -330,13 +334,21 @@ def tables_api(request, tenant_slug):
 
 
 @csrf_exempt
-@require_http_methods(["PATCH"])
+@require_http_methods(["PATCH", "DELETE"])
 def table_detail_api(request, tenant_slug, table_id):
     business = _business(tenant_slug)
     try:
         table = business.tables.get(id=table_id, is_active=True)
     except DiningTable.DoesNotExist:
         return _json({"error": "Table not found."}, 404)
+    if request.method == "DELETE":
+        active_order = table.orders.filter(status__in=["received", "preparing", "ready", "served"]).exclude(payment_status="paid").exists()
+        active_calls = table.waiter_calls.filter(status__in=["open", "acknowledged"]).exists()
+        if active_order or active_calls:
+            return _json({"error": "Resolve the table’s active order and waiter requests before removing it."}, 409)
+        table.is_active = False
+        table.save(update_fields=["is_active"])
+        return _json({"removed": True})
     data = _body(request)
     if not isinstance(data, dict):
         return _json({"error": "Invalid table details."}, 400)
@@ -348,9 +360,13 @@ def table_detail_api(request, tenant_slug, table_id):
         except (ValueError, TypeError):
             return _json({"error": "Table capacity must be between 1 and 24."}, 400)
         table.capacity = capacity
-        table.save(update_fields=["capacity"])
+    if "is_prebooked" in data:
+        if not isinstance(data["is_prebooked"], bool):
+            return _json({"error": "Prebooked must be true or false."}, 400)
+        table.is_prebooked = data["is_prebooked"]
+    table.save(update_fields=["capacity", "is_prebooked"])
     return _json({"table": {"id": table.id, "code": table.code, "capacity": table.capacity,
-                    "menu_path": f"/menu/{business.slug}/{table.code}/"}})
+                    "is_prebooked": table.is_prebooked, "menu_path": f"/menu/{business.slug}/{table.code}/"}})
 
 
 @csrf_exempt
@@ -677,3 +693,255 @@ def settings_api(request, tenant_slug):
         business.upi_vpa = upi_vpa
     business.save()
     return _json({"business": _business_data(business)})
+
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def table_current_order_api(request, tenant_slug, table_code):
+    business = _business(tenant_slug)
+    try:
+        table = _require_table(business, table_code)
+    except ValueError as exc:
+        return _json({"error": str(exc)}, 404)
+    order = business.orders.select_related("table", "business", "feedback").prefetch_related("lines").filter(
+        table=table
+    ).exclude(status="cancelled").order_by("-created_at", "-id").first()
+    if not order:
+        return _json({"order": None})
+    if order.payment_status == "paid" and order.customer_id and getattr(order, "feedback", None):
+        return _json({"order": None})
+    return _json({"order": _order_data(order), "wifi_password": business.wifi_password})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_customer_api(request, tenant_slug, order_id):
+    business = _business(tenant_slug)
+    try:
+        order = business.orders.get(id=order_id)
+    except Order.DoesNotExist:
+        return _json({"error": "Order not found."}, 404)
+    if order.payment_status != "paid":
+        return _json({"error": "Save customer details after payment is confirmed."}, 409)
+    data = _body(request)
+    if not isinstance(data, dict):
+        return _json({"error": "Enter your name and phone number."}, 400)
+    name = str(data.get("name", "")).strip()
+    phone = re.sub(r"[\s().-]", "", str(data.get("phone", "")).strip())
+    email = str(data.get("email", "")).strip()[:254]
+    phone_digits = phone[1:] if phone.startswith("+") else phone
+    if not name or len(name) > 120:
+        return _json({"error": "Enter your name (up to 120 characters)."}, 400)
+    if not phone_digits.isdigit() or not 7 <= len(phone_digits) <= 15:
+        return _json({"error": "Enter a valid phone number with 7–15 digits."}, 400)
+    if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return _json({"error": "Enter a valid email address or leave it blank."}, 400)
+    now = timezone.now()
+    visit_at = order.payment_completed_at or now
+    customer, created = Customer.objects.get_or_create(
+        business=business, phone=phone,
+        defaults={"name": name, "email": email, "last_visit_at": visit_at},
+    )
+    if not created:
+        customer.name = name
+        customer.email = email
+        customer.last_visit_at = max(customer.last_visit_at, visit_at)
+        customer.save(update_fields=["name", "email", "last_visit_at"])
+    order.customer = customer
+    order.save(update_fields=["customer", "updated_at"])
+    return _json({"customer_saved": True, "message": "Your visit has been added to your customer record."}, 201)
+
+
+def _parse_report_date(value, fallback):
+    if not value:
+        return fallback
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _paid_orders(business, start, end):
+    return business.orders.filter(
+        payment_status="paid", payment_completed_at__date__gte=start, payment_completed_at__date__lte=end,
+    )
+
+
+def _sales_total(business, start, end):
+    return _paid_orders(business, start, end).aggregate(total=Sum("total"))["total"] or Decimal("0.00")
+
+
+def _month_start(value):
+    return date(value.year, value.month, 1)
+
+
+def _previous_month(value):
+    return date(value.year - 1, 12, 1) if value.month == 1 else date(value.year, value.month - 1, 1)
+
+
+def _payroll_cost(business, start, end):
+    total = Decimal("0.00")
+    for worker in business.staff.filter(started_on__lte=end).filter(Q(ended_on__isnull=True) | Q(ended_on__gte=start)):
+        cursor = max(start, worker.started_on)
+        active_end = min(end, worker.ended_on or end)
+        while cursor <= active_end:
+            days_in_month = monthrange(cursor.year, cursor.month)[1]
+            chunk_end = min(active_end, date(cursor.year, cursor.month, days_in_month))
+            active_days = (chunk_end - cursor).days + 1
+            total += worker.monthly_salary * Decimal(active_days) / Decimal(days_in_month)
+            cursor = chunk_end + timedelta(days=1)
+    return _money(total)
+
+
+def _monthly_sales(business, today):
+    months = []
+    first = _month_start(today)
+    for offset in range(5, -1, -1):
+        year, month = first.year, first.month - offset
+        while month <= 0:
+            year -= 1
+            month += 12
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        months.append({"month": start.strftime("%Y-%m"), "label": start.strftime("%b %Y"),
+                       "sales": float(_sales_total(business, start, end))})
+    return months
+
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def reports_api(request, tenant_slug):
+    business = _business(tenant_slug)
+    today = timezone.localdate()
+    period = request.GET.get("period", "month")
+    if period not in {"week", "month"}:
+        return _json({"error": "Choose a weekly or monthly report."}, 400)
+    if period == "week":
+        start = today - timedelta(days=today.weekday())
+        elapsed = (today - start).days
+        previous_start, previous_end = start - timedelta(days=7), start - timedelta(days=7 - elapsed)
+        end = today
+    else:
+        requested_month = request.GET.get("month")
+        try:
+            selected = datetime.strptime(requested_month, "%Y-%m").date() if requested_month else _month_start(today)
+            start = _month_start(selected)
+            if start > _month_start(today):
+                raise ValueError
+        except ValueError:
+            return _json({"error": "Choose a valid month that is not in the future."}, 400)
+        selected_month_end = date(start.year, start.month, monthrange(start.year, start.month)[1])
+        end = min(today, selected_month_end)
+        previous_start = _previous_month(start)
+        previous_month_end = date(previous_start.year, previous_start.month, monthrange(previous_start.year, previous_start.month)[1])
+        previous_end = previous_month_end if end == selected_month_end else date(
+            previous_start.year, previous_start.month, min(end.day, previous_month_end.day)
+        )
+    sales = _sales_total(business, start, end)
+    previous_sales = _sales_total(business, previous_start, previous_end)
+    change = None if not previous_sales else float((sales - previous_sales) * Decimal("100") / previous_sales)
+    item_totals = list(_paid_orders(business, start, end).values("lines__item_name").annotate(
+        quantity=Sum("lines__quantity")
+    ).order_by("-quantity", "lines__item_name"))
+    best = item_totals[0] if item_totals else None
+    least = item_totals[-1] if item_totals else None
+    expenses = list(business.expenses.filter(incurred_on__gte=start, incurred_on__lte=end).values(
+        "id", "description", "category", "amount", "incurred_on"
+    ))
+    expense_sum = sum((row["amount"] for row in expenses), Decimal("0.00"))
+    salary_sum = _payroll_cost(business, start, end)
+    workers = business.staff.filter(ended_on__isnull=True)
+    customers = business.customers.annotate(visit_count=Count("orders", filter=Q(orders__payment_status="paid")))
+    repeat_rows = customers.filter(visit_count__gte=2).order_by("-visit_count", "name")
+    lapsed_rows = customers.filter(last_visit_at__date__lt=today - timedelta(days=60)).order_by("last_visit_at", "name")
+
+    def customer_data(customer):
+        return {"name": customer.name, "phone": customer.phone, "visits": customer.visit_count,
+                "last_visit": customer.last_visit_at.isoformat(), "days_since_visit": (today - customer.last_visit_at.date()).days}
+
+    return _json({
+        "period": period, "month": start.strftime("%Y-%m") if period == "month" else None,
+        "start": start.isoformat(), "end": end.isoformat(),
+        "previous_start": previous_start.isoformat(), "previous_end": previous_end.isoformat(),
+        "sales": float(sales), "previous_sales": float(previous_sales), "sales_change_percent": change,
+        "sales_direction": "increased" if sales > previous_sales else "decreased" if sales < previous_sales else "unchanged",
+        "most_ordered": {"name": best["lines__item_name"], "quantity": best["quantity"]} if best else None,
+        "least_ordered": {"name": least["lines__item_name"], "quantity": least["quantity"]} if least else None,
+        "item_totals": [{"name": row["lines__item_name"], "quantity": row["quantity"]} for row in item_totals],
+        "monthly_sales": _monthly_sales(business, today),
+        "expenses": [{**row, "amount": float(row["amount"]), "incurred_on": row["incurred_on"].isoformat()} for row in expenses],
+        "operating_expenses": float(expense_sum), "salary_expenses": float(salary_sum),
+        "total_expenses": float(_money(expense_sum + salary_sum)),
+        "staff": [{"id": worker.id, "name": worker.name, "monthly_salary": float(worker.monthly_salary),
+                   "started_on": worker.started_on.isoformat()} for worker in workers],
+        "customer_count": customers.count(), "repeat_customer_count": repeat_rows.count(),
+        "repeat_customers": [customer_data(row) for row in repeat_rows[:100]],
+        "lapsed_customer_count": lapsed_rows.count(), "lapsed_days": 60,
+        "lapsed_customers": [customer_data(row) for row in lapsed_rows[:100]],
+    })
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def expenses_api(request, tenant_slug):
+    business = _business(tenant_slug)
+    if request.method == "GET":
+        expenses = business.expenses.all()[:200]
+        return _json({"expenses": [{"id": row.id, "description": row.description, "category": row.category,
+                                     "amount": float(row.amount), "incurred_on": row.incurred_on.isoformat()} for row in expenses]})
+    data = _body(request)
+    if not isinstance(data, dict) or not str(data.get("description", "")).strip():
+        return _json({"error": "Enter an expense description."}, 400)
+    try:
+        amount = _money(data.get("amount", 0))
+        incurred_on = _parse_report_date(data.get("incurred_on"), timezone.localdate())
+        if amount <= 0 or amount > Decimal("99999999") or incurred_on is None or incurred_on > timezone.localdate():
+            raise ValueError
+    except (ValueError, InvalidOperation, TypeError):
+        return _json({"error": "Enter a valid positive amount and a date no later than today."}, 400)
+    expense = OperatingExpense.objects.create(business=business, description=str(data["description"]).strip()[:160],
+        category=str(data.get("category", "Other")).strip()[:60] or "Other", amount=amount, incurred_on=incurred_on)
+    return _json({"expense": {"id": expense.id, "description": expense.description, "category": expense.category,
+                               "amount": float(expense.amount), "incurred_on": expense.incurred_on.isoformat()}}, 201)
+
+
+@csrf_exempt
+@require_http_methods(["DELETE"])
+def expense_detail_api(request, tenant_slug, expense_id):
+    business = _business(tenant_slug)
+    deleted, _ = business.expenses.filter(id=expense_id).delete()
+    return _json({"deleted": True}) if deleted else _json({"error": "Expense not found."}, 404)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def staff_api(request, tenant_slug):
+    business = _business(tenant_slug)
+    if request.method == "GET":
+        return _json({"staff": [{"id": row.id, "name": row.name, "monthly_salary": float(row.monthly_salary),
+                                 "started_on": row.started_on.isoformat()} for row in business.staff.filter(ended_on__isnull=True)]})
+    data = _body(request)
+    name = str(data.get("name", "")).strip() if isinstance(data, dict) else ""
+    try:
+        salary = _money(data.get("monthly_salary", 0))
+        started_on = _parse_report_date(data.get("started_on"), timezone.localdate())
+        if not name or salary <= 0 or salary > Decimal("99999999") or started_on is None or started_on > timezone.localdate():
+            raise ValueError
+    except (ValueError, InvalidOperation, TypeError):
+        return _json({"error": "Enter a worker name, a positive monthly salary, and a start date no later than today."}, 400)
+    worker = StaffMember.objects.create(business=business, name=name[:120], monthly_salary=salary, started_on=started_on)
+    return _json({"staff": {"id": worker.id, "name": worker.name, "monthly_salary": float(worker.monthly_salary),
+                             "started_on": worker.started_on.isoformat()}}, 201)
+
+
+@csrf_exempt
+@require_http_methods(["DELETE"])
+def staff_detail_api(request, tenant_slug, staff_id):
+    business = _business(tenant_slug)
+    try:
+        worker = business.staff.get(id=staff_id, ended_on__isnull=True)
+    except StaffMember.DoesNotExist:
+        return _json({"error": "Worker not found."}, 404)
+    worker.ended_on = timezone.localdate()
+    worker.save(update_fields=["ended_on"])
+    return _json({"deleted": True, "historical_salary_preserved": True})

@@ -47,3 +47,8 @@ Three styles considered: warm editorial café craft (0.07); neo-Tokyo kiosk util
 
 ## Owner editing and business naming
 Keep current tenant-scoped Menu and Tables screens. Give each section distinct Edit and Add actions; provide inline edit flows for dish details and table capacity, retaining existing item availability and QR workflows. Expose the business name as “Name your Business” in settings and save through the existing tenant settings endpoint so the guest menu uses the same updated tenant name.
+
+## Customer return-to-bill and owner reports
+Resolve a table QR to the newest non-cancelled order for that tenant/table when the guest opens the menu without a saved browser-session order. On a re-scan after service, issue and show the existing itemized GST invoice and retain the cash/UPI choices. Keep payment verification behavior; collect customer name and phone only after payment is confirmed and link the order to a business-scoped customer profile.
+
+Add business-scoped expense and staff records, with soft-removal dates for staff so historical salary reporting remains intact. Build a Reports owner route/API for weekly and monthly paid sales, previous-period comparison, top/least ordered items, monthly sales history, expenses including prorated salary costs, repeat customers, and customers inactive for 60 days. Keep all APIs tenant-scoped and preserve existing Django/vanilla-JS structure and responsive dashboard style.

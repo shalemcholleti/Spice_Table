@@ -52,3 +52,18 @@
 - Let the owner edit existing menu dish name, description, category, price and dietary/featured flags; preserve availability pause/resume behavior.
 - Let the owner edit table capacity without changing its table code or QR link.
 - Add a clearly named “Name your Business” control in owner settings; saving it updates the name shown in the customer table menu.
+
+## [COMPLETE] Table QR return-to-bill and customer records
+- After a customer has ordered from a table QR, scanning the same QR again should recover that table's current order; when food has been marked served, the returning customer sees the itemized GST invoice and can select cash or UPI.
+- After payment is confirmed, save the customer's name and phone number against a business-specific customer record and associate it with the paid order for future visit history.
+
+## [COMPLETE] Owner reports, expenses, salaries, and customer insights
+- Add a separate owner section with weekly and monthly reporting for most-ordered and least-ordered items, sales increase/decrease, and comparisons of monthly sales.
+- Track monthly business expenditure and show expenditure totals in reports.
+- Let the owner add and remove workers and record each worker's monthly salary; include active salary costs in expenditure reporting while retaining past report history after a worker is removed.
+- Show customer records, identify repeat customers, and surface customers who have not returned for at least 60 days.
+
+## [COMPLETE] Owner form reliability and expanded editing
+- Keep Business Profile values and Reports expense/worker details intact while the owner is typing; automatic dashboard refresh must not replace an active form or open edit dialog.
+- Menu item Edit must allow price and item availability changes, and saved availability must affect the guest menu.
+- Table Edit must allow capacity and prebooked-state changes; provide a table removal action that preserves history and refuses removal while active orders or waiter requests remain.
