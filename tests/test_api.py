@@ -100,6 +100,23 @@ class OrderingApiTests(TestCase):
         table = next(row for row in final_state["tables"] if row["code"] == "T02")
         self.assertEqual(table["occupancy"], "empty")
 
+    def test_recently_confirmed_paid_order_remains_in_owner_state_after_more_than_40_newer_orders(self):
+        item = self.business.menu_items.filter(is_available=True).first()
+        order = self.post(f"/api/orders/{self.business.slug}/", {
+            "table_code": "T02", "items": [{"item_id": item.id, "quantity": 1}],
+        }).json()["order"]
+        self.client.patch(f"/api/orders/{self.business.slug}/{order['id']}/",
+                          data=json.dumps({"status": "served"}), content_type="application/json")
+        self.post(f"/api/orders/{self.business.slug}/{order['id']}/invoice/", {})
+        self.post(f"/api/orders/{self.business.slug}/{order['id']}/payment/", {"method": "cash"})
+        self.post(f"/api/orders/{self.business.slug}/{order['id']}/payment/confirm/", {})
+        table = self.business.tables.get(code="T03")
+        for index in range(45):
+            Order.objects.create(business=self.business, table=table, number=f"ST-NEWER-{index:03d}")
+        state = self.client.get(f"/api/state/{self.business.slug}/").json()
+        paid = next(row for row in state["orders"] if row["id"] == order["id"])
+        self.assertEqual(paid["payment_status"], "paid")
+
     def test_reported_payment_remains_in_owner_state_after_more_than_40_newer_orders(self):
         item = self.business.menu_items.filter(is_available=True).first()
         created = self.post(f"/api/orders/{self.business.slug}/", {

@@ -134,8 +134,16 @@
     }
   }
 
+  function ownerHasUnsavedFormChanges() {
+    return [...app.querySelectorAll("form")].some((form) => [...form.elements].some((field) => {
+      if (!field.name || field.type === "hidden" || field.type === "submit" || field.type === "button") return false;
+      if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
+      return field.value !== field.defaultValue;
+    }));
+  }
+
   async function ownerRefresh() {
-    if (state.business && !state.refreshBusy && !state.ownerFormDirty && !document.querySelector(".modal-backdrop") && !app.classList.contains("guest-mode")) {
+    if (state.business && !state.refreshBusy && !state.ownerFormDirty && !ownerHasUnsavedFormChanges() && !document.querySelector(".modal-backdrop") && !app.classList.contains("guest-mode")) {
       state.refreshBusy = true;
       try {
         const previousOrders = state.data?.orders || [];
@@ -144,7 +152,7 @@
         state.data = nextData;
         state.business = state.data.business;
         if (state.route === "reports") await loadReports();
-        if (!state.ownerFormDirty && !document.querySelector(".modal-backdrop")) renderOwner();
+        if (!state.ownerFormDirty && !ownerHasUnsavedFormChanges() && !document.querySelector(".modal-backdrop")) renderOwner();
       } catch (_) {
         // A temporary refresh failure should not replace the working screen.
       } finally {

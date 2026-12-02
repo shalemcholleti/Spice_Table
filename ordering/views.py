@@ -215,6 +215,8 @@ def state_api(request, tenant_slug):
     orders_by_id = {order.id: order for order in orders_query.all()[:40]}
     for order in orders_query.filter(payment_status__in=["due", "pending", "reported"]):
         orders_by_id[order.id] = order
+    for order in orders_query.filter(payment_status="paid").order_by("-payment_completed_at")[:40]:
+        orders_by_id[order.id] = order
     orders = sorted(orders_by_id.values(), key=lambda order: order.created_at, reverse=True)
     calls = business.waiter_calls.select_related("table", "order").filter(status__in=["open", "acknowledged"])[:30]
     today = timezone.localdate()
