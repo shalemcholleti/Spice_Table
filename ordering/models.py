@@ -1,5 +1,13 @@
+import uuid
+from pathlib import Path
+
 from django.db import models
 from django.utils import timezone
+
+
+def menu_item_image_upload_to(instance, filename):
+    suffix = Path(filename).suffix.lower()
+    return f"menu-items/{instance.business.slug}/{uuid.uuid4().hex}{suffix}"
 
 
 class Business(models.Model):
@@ -53,6 +61,7 @@ class MenuItem(models.Model):
     category = models.ForeignKey(MenuCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="items")
     name = models.CharField(max_length=120)
     description = models.CharField(max_length=280, blank=True)
+    image = models.FileField(upload_to=menu_item_image_upload_to, blank=True)
     price = models.DecimalField(max_digits=9, decimal_places=2)
     is_vegetarian = models.BooleanField(default=True)
     is_available = models.BooleanField(default=True)

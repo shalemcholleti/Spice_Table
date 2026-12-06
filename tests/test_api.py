@@ -1,7 +1,21 @@
 import json
+import struct
+import zlib
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase
 from ordering.models import Business, Order
+
+
+def _tiny_png():
+    def chunk(kind, data):
+        payload = kind + data
+        return struct.pack(">I", len(data)) + payload + struct.pack(">I", zlib.crc32(payload) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\xff\x40\x20\xff"))
+            + chunk(b"IEND", b""))
 
 
 class OrderingApiTests(TestCase):
@@ -226,6 +240,50 @@ class OrderingApiTests(TestCase):
         self.assertFalse(response.json()["item"]["is_available"])
         guest_items = [dish for category in self.client.get(f"/api/menu/{self.business.slug}/").json()["categories"] for dish in category["items"]]
         self.assertNotIn(item.id, [dish["id"] for dish in guest_items])
+
+    def test_owner_can_upload_replace_and_remove_menu_item_photo(self):
+        created = self.client.post(f"/api/menu/{self.business.slug}/items/", {
+            "name": "Photo special", "description": "A seasonal dish", "category": "Small plates",
+            "price": "321", "is_vegetarian": "true", "featured": "false",
+            "image": SimpleUploadedFile("dish.png", _tiny_png(), content_type="image/png"),
+        })
+        self.assertEqual(created.status_code, 201)
+        item_data = created.json()["item"]
+        self.assertTrue(item_data["image_url"].startswith("/media/menu-items/juniper-salt/"))
+        item = self.business.menu_items.get(id=item_data["id"])
+        first_name = item.image.name
+        self.addCleanup(item.image.storage.delete, first_name)
+        self.assertTrue(item.image.storage.exists(first_name))
+        guest_menu = self.client.get(f"/api/menu/{self.business.slug}/").json()
+        guest_items = [dish for category in guest_menu["categories"] for dish in category["items"]]
+        self.assertEqual(next(dish for dish in guest_items if dish["id"] == item.id)["image_url"], item_data["image_url"])
+
+        replaced = self.client.post(f"/api/menu/{self.business.slug}/items/{item.id}/", {
+            "image": SimpleUploadedFile("replacement.png", _tiny_png(), content_type="image/png"),
+        })
+        self.assertEqual(replaced.status_code, 200)
+        item.refresh_from_db()
+        second_name = item.image.name
+        self.addCleanup(item.image.storage.delete, second_name)
+        self.assertNotEqual(first_name, second_name)
+        self.assertFalse(item.image.storage.exists(first_name))
+        self.assertTrue(item.image.storage.exists(second_name))
+
+        removed = self.client.patch(
+            f"/api/menu/{self.business.slug}/items/{item.id}/",
+            data=json.dumps({"remove_image": True}), content_type="application/json",
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(removed.json()["item"]["image_url"], "")
+        self.assertFalse(item.image.storage.exists(second_name))
+
+    def test_menu_item_photo_rejects_unsupported_file_types(self):
+        response = self.client.post(f"/api/menu/{self.business.slug}/items/", {
+            "name": "Unsupported photo", "price": "100",
+            "image": SimpleUploadedFile("dish.svg", b"<svg></svg>", content_type="image/svg+xml"),
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("JPG, PNG, WebP, or GIF", response.json()["error"])
 
     def test_table_can_be_prebooked_and_removed_without_deleting_history(self):
         table = self.business.tables.get(code="T08")

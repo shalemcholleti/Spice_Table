@@ -56,10 +56,11 @@
   const todayServiceLabel = () => `${new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("en-IN")} · TODAY'S SERVICE`;
 
   async function api(path, options = {}) {
+    const isFormData = options.body instanceof FormData;
     const response = await fetch(path, {
       method: options.method || "GET",
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      headers: { ...(isFormData ? {} : { "Content-Type": "application/json" }), ...(options.headers || {}) },
+      body: options.body === undefined ? undefined : isFormData ? options.body : JSON.stringify(options.body),
       credentials: "same-origin",
     });
     const contentType = response.headers.get("content-type") || "";
@@ -358,7 +359,13 @@
     return `${pageHeading("THE GUEST-FACING MENU", "Your menu, as it should be.", "Keep dishes, descriptions and prices up to date. Availability changes are reflected on the table menu.", action)}
       <div class="menu-page-note"><span>${icon("eye", 17)}</span><p>This menu is shared with every active table QR for <strong>${esc(state.business.name)}</strong>.</p><button class="text-button" data-action="open-guest">Preview as a guest ${icon("arrow", 14)}</button></div>
       <div class="section-toolbar menu-toolbar"><div class="filter-tabs">${categories.map((category) => `<button class="filter-tab ${state.category === category ? "is-selected" : ""}" data-action="filter-menu" data-category="${esc(category)}">${esc(category)}</button>`).join("")}</div><span class="sync-caption">${items.filter((item) => item.is_available).length} available · ${items.length} total</span></div>
-      <div class="menu-admin-list">${filtered.length ? filtered.map((item, index) => `<article class="menu-admin-card surface"><div class="dish-thumb dish-thumb-${index % 5}"><span>${icon(item.is_vegetarian ? "leaf" : "spark", 20)}</span></div><div class="menu-admin-copy"><span class="menu-category-label">${esc(item.category || "Other")}${item.is_vegetarian ? " · VEG" : " · NON-VEG"}</span><strong>${esc(item.name)}</strong><p>${esc(item.description)}</p></div><strong class="menu-price">${money(item.price)}</strong><span class="availability ${item.is_available ? "available" : "unavailable"}"><i></i>${item.is_available ? "Available" : "Paused"}</span><button class="button button-small button-outline" data-action="edit-menu-item" data-id="${item.id}">Edit</button><button class="button button-small ${item.is_available ? "button-ghost" : "button-outline"}" data-action="toggle-item" data-id="${item.id}" data-available="${item.is_available ? "false" : "true"}">${item.is_available ? "Pause" : "Resume"}</button></article>`).join("") : `<div class="surface menu-empty-state">${emptyState("No dishes in this section yet", "Add a dish to start building this business's QR menu.", "menu")}</div>`}</div>`;
+      <div class="menu-admin-list">${filtered.length ? filtered.map((item, index) => `<article class="menu-admin-card surface">${dishThumb(item, index)}<div class="menu-admin-copy"><span class="menu-category-label">${esc(item.category || "Other")}${item.is_vegetarian ? " · VEG" : " · NON-VEG"}</span><strong>${esc(item.name)}</strong><p>${esc(item.description)}</p></div><strong class="menu-price">${money(item.price)}</strong><span class="availability ${item.is_available ? "available" : "unavailable"}"><i></i>${item.is_available ? "Available" : "Paused"}</span><button class="button button-small button-outline" data-action="edit-menu-item" data-id="${item.id}">Edit</button><button class="button button-small ${item.is_available ? "button-ghost" : "button-outline"}" data-action="toggle-item" data-id="${item.id}" data-available="${item.is_available ? "false" : "true"}">${item.is_available ? "Pause" : "Resume"}</button></article>`).join("") : `<div class="surface menu-empty-state">${emptyState("No dishes in this section yet", "Add a dish to start building this business's QR menu.", "menu")}</div>`}</div>`;
+  }
+
+  function dishThumb(item, index) {
+    const hasImage = Boolean(item.image_url);
+    const contents = hasImage ? `<img src="${esc(item.image_url)}" alt="" loading="lazy">` : `<span>${icon(item.is_vegetarian ? "leaf" : "spark", 20)}</span>`;
+    return `<div class="dish-thumb dish-thumb-${index % 5}${hasImage ? " has-image" : ""}">${contents}</div>`;
   }
 
   function renderTables() {
@@ -495,7 +502,7 @@
   }
 
   function guestDish(item, index) {
-    return `<article class="guest-dish"><div class="dish-thumb dish-thumb-${index % 5}"><span>${icon(item.is_vegetarian ? "leaf" : "spark", 20)}</span></div><div class="guest-dish-copy"><div class="diet-mark ${item.is_vegetarian ? "is-veg" : "is-nonveg"}"><i></i><span>${item.is_vegetarian ? "VEG" : "NON-VEG"}</span>${item.featured ? `<b>HOUSE PICK</b>` : ""}</div><h3>${esc(item.name)}</h3><p>${esc(item.description)}</p><div class="guest-dish-bottom"><strong>${money(item.price)}</strong><button class="button button-outline add-to-bag" data-action="add-to-bag" data-id="${item.id}">${icon("plus", 15)} Add to bag</button></div></div></article>`;
+    return `<article class="guest-dish">${dishThumb(item, index)}<div class="guest-dish-copy"><div class="diet-mark ${item.is_vegetarian ? "is-veg" : "is-nonveg"}"><i></i><span>${item.is_vegetarian ? "VEG" : "NON-VEG"}</span>${item.featured ? `<b>HOUSE PICK</b>` : ""}</div><h3>${esc(item.name)}</h3><p>${esc(item.description)}</p><div class="guest-dish-bottom"><strong>${money(item.price)}</strong><button class="button button-outline add-to-bag" data-action="add-to-bag" data-id="${item.id}">${icon("plus", 15)} Add to bag</button></div></div></article>`;
   }
 
   function guestCartCard(items, total) {
@@ -735,18 +742,21 @@
         toast("Worker added with a monthly salary.");
       } catch (error) { toast(error.message, "error"); }
     } else if (form.id === "menu-item-form" || form.id === "edit-menu-item-form") {
-      const payload = Object.fromEntries(new FormData(form).entries());
-      payload.price = Number(payload.price);
-      payload.is_vegetarian = form.elements.is_vegetarian.checked;
-      payload.featured = form.elements.featured.checked;
-      if (form.elements.is_available) payload.is_available = form.elements.is_available.checked;
+      const payload = new FormData(form);
+      const itemId = payload.get("id");
+      const image = payload.get("image");
+      if (!image?.size) payload.delete("image");
+      payload.set("price", String(Number(payload.get("price"))));
+      payload.set("is_vegetarian", form.elements.is_vegetarian.checked);
+      payload.set("featured", form.elements.featured.checked);
+      if (form.elements.is_available) payload.set("is_available", form.elements.is_available.checked);
       try {
         const editing = form.id === "edit-menu-item-form";
         const url = editing
-          ? `/api/menu/${encodeURIComponent(state.business.slug)}/items/${payload.id}/`
+          ? `/api/menu/${encodeURIComponent(state.business.slug)}/items/${itemId}/`
           : `/api/menu/${encodeURIComponent(state.business.slug)}/items/`;
-        delete payload.id;
-        await api(url, { method: editing ? "PATCH" : "POST", body: payload });
+        payload.delete("id");
+        await api(url, { method: "POST", body: payload });
         document.getElementById("overlay-root").innerHTML = "";
         state.ownerFormDirty = false;
         await loadOwnerData();
@@ -768,7 +778,24 @@
 
   async function handleChange(event) {
     if (event.target.closest("form") && !app.classList.contains("guest-mode")) state.ownerFormDirty = true;
-    if (event.target.id === "business-select") {
+    if (event.target.name === "image" && event.target.type === "file") {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        event.target.value = "";
+        return toast("Food photos must be 5 MB or smaller.", "error");
+      }
+      const preview = event.target.form.querySelector("#menu-image-preview");
+      if (preview) {
+        const previewUrl = URL.createObjectURL(file);
+        preview.src = previewUrl;
+        preview.alt = `Preview of ${file.name}`;
+        preview.hidden = false;
+        preview.onload = () => URL.revokeObjectURL(previewUrl);
+      }
+      const removeImage = event.target.form.elements.remove_image;
+      if (removeImage) removeImage.checked = false;
+    } else if (event.target.id === "business-select") {
       await selectBusiness(event.target.value, true);
     } else if (event.target.id === "report-month") {
       state.reportMonth = event.target.value;
@@ -833,12 +860,18 @@
   }
 
   function showAddMenuItem() {
-    showModal("Add a dish", `<form id="menu-item-form" class="modal-form"><label>Dish name<input name="name" required maxlength="120" placeholder="e.g. Charred cauliflower"></label><label>Description<input name="description" maxlength="280" placeholder="A little detail for your guests"></label><div class="field-row"><label>Category<input name="category" maxlength="80" placeholder="Small plates"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required placeholder="320"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" checked> Vegetarian</label><label><input name="featured" type="checkbox"> House pick</label></div><button class="button button-primary full-width" type="submit">Add to menu ${icon("arrow", 16)}</button></form>`);
+    showModal("Add a dish", `<form id="menu-item-form" class="modal-form"><label>Dish name<input name="name" required maxlength="120" placeholder="e.g. Charred cauliflower"></label><label>Description<input name="description" maxlength="280" placeholder="A little detail for your guests"></label><div class="field-row"><label>Category<input name="category" maxlength="80" placeholder="Small plates"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required placeholder="320"></label></div>${menuImageField()}<div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" checked> Vegetarian</label><label><input name="featured" type="checkbox"> House pick</label></div><button class="button button-primary full-width" type="submit">Add to menu ${icon("arrow", 16)}</button></form>`);
   }
 
   function showEditMenuItem(item) {
     const category = item.category || "";
-    showModal("Edit dish", `<form id="edit-menu-item-form" class="modal-form"><input type="hidden" name="id" value="${item.id}"><label>Dish name<input name="name" required maxlength="120" value="${esc(item.name)}"></label><label>Description<input name="description" maxlength="280" value="${esc(item.description)}"></label><div class="field-row"><label>Category<input name="category" maxlength="80" value="${esc(category)}"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required value="${esc(item.price)}"></label></div><div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" ${item.is_vegetarian ? "checked" : ""}> Vegetarian</label><label><input name="featured" type="checkbox" ${item.featured ? "checked" : ""}> House pick</label><label><input name="is_available" type="checkbox" ${item.is_available ? "checked" : ""}> Available to order</label></div><button class="button button-primary full-width" type="submit">Save dish changes ${icon("check", 16)}</button></form>`);
+    showModal("Edit dish", `<form id="edit-menu-item-form" class="modal-form"><input type="hidden" name="id" value="${item.id}"><label>Dish name<input name="name" required maxlength="120" value="${esc(item.name)}"></label><label>Description<input name="description" maxlength="280" value="${esc(item.description)}"></label><div class="field-row"><label>Category<input name="category" maxlength="80" value="${esc(category)}"></label><label>Price (₹)<input name="price" type="number" min="1" max="999999" step="0.01" required value="${esc(item.price)}"></label></div>${menuImageField(item)}<div class="checkbox-row"><label><input name="is_vegetarian" type="checkbox" ${item.is_vegetarian ? "checked" : ""}> Vegetarian</label><label><input name="featured" type="checkbox" ${item.featured ? "checked" : ""}> House pick</label><label><input name="is_available" type="checkbox" ${item.is_available ? "checked" : ""}> Available to order</label></div><button class="button button-primary full-width" type="submit">Save dish changes ${icon("check", 16)}</button></form>`);
+  }
+
+  function menuImageField(item = {}) {
+    const preview = item.image_url ? `<img id="menu-image-preview" src="${esc(item.image_url)}" alt="Current food photo for ${esc(item.name)}">` : `<img id="menu-image-preview" alt="Selected food photo preview" hidden>`;
+    const remove = item.image_url ? `<label class="menu-image-remove"><input name="remove_image" type="checkbox"> Remove current photo</label>` : "";
+    return `<div class="menu-image-field"><label for="menu-image-file">Food photo <span>(optional)</span></label><input id="menu-image-file" name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"><small>JPG, PNG, WebP, or GIF · up to 5 MB. The photo appears on the guest menu.</small><div class="menu-image-preview-wrap">${preview}</div>${remove}</div>`;
   }
   function showEditTable(data) {
     showModal(`Edit table ${esc(data.code)}`, `<form id="table-form" class="modal-form"><input type="hidden" name="id" value="${esc(data.id)}"><label>Seats<input name="capacity" type="number" min="1" max="24" required value="${esc(data.capacity)}"></label><label class="checkbox-row"><input name="is_prebooked" type="checkbox" ${data.prebooked === "true" ? "checked" : ""}> Mark as prebooked</label><p class="modal-intro">The table code and QR link stay the same when you edit capacity.</p><button class="button button-primary full-width" type="submit">Save table changes ${icon("check", 16)}</button><button class="button button-outline full-width" type="button" data-action="remove-table" data-id="${esc(data.id)}">Remove table</button></form>`);

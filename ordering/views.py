@@ -5,6 +5,7 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
 import qrcode
@@ -21,6 +22,14 @@ from django.views.decorators.http import require_http_methods
 from .models import Business, Customer, DiningTable, Feedback, MenuCategory, MenuItem, OperatingExpense, Order, OrderLine, StaffMember, WaiterCall
 
 CENT = Decimal("0.01")
+MENU_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+MENU_IMAGE_TYPES = {
+    ".jpg": ({"image/jpeg"}, lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ({"image/jpeg"}, lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ({"image/png"}, lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".webp": ({"image/webp"}, lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+    ".gif": ({"image/gif"}, lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
+}
 
 
 def home(request, tenant_slug=None, table_code=None):
@@ -44,6 +53,35 @@ def _body(request):
         return json.loads(request.body.decode("utf-8") or "{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
+
+
+def _menu_request_data(request):
+    if request.content_type and request.content_type.lower().startswith("multipart/form-data"):
+        data = request.POST.dict()
+        for field in ("is_vegetarian", "featured", "is_available", "remove_image"):
+            if field in data:
+                data[field] = str(data[field]).lower() in {"true", "1", "on", "yes"}
+        return data
+    return _body(request)
+
+
+def _menu_image_error(upload):
+    if not upload:
+        return None
+    if upload.size <= 0:
+        return "Choose a food photo with content."
+    if upload.size > MENU_IMAGE_MAX_BYTES:
+        return "Food photos must be 5 MB or smaller."
+    suffix = Path(upload.name).suffix.lower()
+    rule = MENU_IMAGE_TYPES.get(suffix)
+    content_type = (upload.content_type or "").split(";", 1)[0].lower()
+    if not rule or content_type not in rule[0]:
+        return "Use a JPG, PNG, WebP, or GIF food photo."
+    header = upload.read(12)
+    upload.seek(0)
+    if not rule[1](header):
+        return "That file does not appear to be a valid image."
+    return None
 
 
 def _business(slug):
@@ -82,6 +120,7 @@ def _item_data(item):
         "id": item.id,
         "name": item.name,
         "description": item.description,
+        "image_url": item.image.url if item.image else "",
         "price": float(item.price),
         "is_vegetarian": item.is_vegetarian,
         "is_available": item.is_available,
@@ -256,9 +295,13 @@ def menu_api(request, tenant_slug):
 @require_http_methods(["POST"])
 def menu_item_api(request, tenant_slug):
     business = _business(tenant_slug)
-    data = _body(request)
+    data = _menu_request_data(request)
     if not isinstance(data, dict) or not str(data.get("name", "")).strip():
         return _json({"error": "Enter a dish name."}, 400)
+    image = request.FILES.get("image")
+    image_error = _menu_image_error(image)
+    if image_error:
+        return _json({"error": image_error}, 400)
     try:
         price = _money(data.get("price", 0))
         if price <= 0 or price > Decimal("999999"):
@@ -269,25 +312,32 @@ def menu_item_api(request, tenant_slug):
     category = None
     if category_name:
         category, _ = MenuCategory.objects.get_or_create(business=business, name=category_name)
-    item = MenuItem.objects.create(
+    item = MenuItem(
         business=business, category=category, name=str(data["name"]).strip()[:120],
         description=str(data.get("description", ""))[:280], price=price,
         is_vegetarian=bool(data.get("is_vegetarian", True)), featured=bool(data.get("featured", False)),
     )
+    if image:
+        item.image = image
+    item.save()
     return _json({"item": _item_data(item)}, 201)
 
 
 @csrf_exempt
-@require_http_methods(["PATCH"])
+@require_http_methods(["PATCH", "POST"])
 def menu_item_detail_api(request, tenant_slug, item_id):
     business = _business(tenant_slug)
     try:
         item = business.menu_items.select_related("category").get(id=item_id)
     except MenuItem.DoesNotExist:
         return _json({"error": "Menu item not found."}, 404)
-    data = _body(request)
+    data = _menu_request_data(request)
     if not isinstance(data, dict):
         return _json({"error": "Invalid update."}, 400)
+    image = request.FILES.get("image")
+    image_error = _menu_image_error(image)
+    if image_error:
+        return _json({"error": image_error}, 400)
     if "name" in data:
         name = str(data["name"]).strip()
         if not name:
@@ -311,7 +361,15 @@ def menu_item_detail_api(request, tenant_slug, item_id):
                 raise ValueError
         except (ValueError, InvalidOperation, TypeError):
             return _json({"error": "Enter a valid price greater than ₹0."}, 400)
+    image_storage = item.image.storage
+    old_image_name = item.image.name if item.image else ""
+    if image:
+        item.image = image
+    elif data.get("remove_image"):
+        item.image = ""
     item.save()
+    if old_image_name and (image or data.get("remove_image")):
+        image_storage.delete(old_image_name)
     return _json({"item": _item_data(item)})
 
 

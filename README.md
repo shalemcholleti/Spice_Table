@@ -22,7 +22,7 @@ Screenshots use seeded demo data. The guest-menu image includes a seeded demonst
 - **Kitchen and owner workflows:** tickets move through received, preparing, ready, and served; guests see an estimated wait and can call a waiter for help.
 - **Invoice and payment:** after service the guest can request an itemized GST invoice, then choose cash or UPI. UPI reports require manual owner verification; there is no payment-provider callback.
 - **Table operations:** occupancy, waiter requests, capacity, prebooking, QR links, and soft removal. Removal is blocked while a table has active orders or requests, preserving history.
-- **Menu management:** edit dish information, price, category, dietary/featured flags, and availability; unavailable dishes are hidden from guest ordering.
+- **Menu management:** edit dish information, price, category, dietary/featured flags, and availability; upload optional JPG, PNG, WebP, or GIF food photos; unavailable dishes are hidden from guest ordering.
 - **Business profile:** business name, location, GST, UPI VPA, preparation estimate, and guest Wi-Fi configuration.
 - **Reports:** weekly/monthly paid sales comparisons, best/least-sold items, six-month sales history, operating expenses, prorated staff salaries, repeat customers, and customers without a visit in at least 60 days.
 - **Post-payment records:** confirmed paid orders can be linked to business-specific customer profiles; feedback is collected after payment.
@@ -61,4 +61,4 @@ The application is a Django-served single-page interface: `static/js/app.js` ren
 
 ## Before production use
 
-Before offering this as a live multi-tenant service, implement authenticated owner accounts and business membership/authorization; move to durable managed storage and production-safe migrations; add monitoring, backups, and support procedures; integrate a payment provider with signed callbacks; and review GST/invoice configuration for the jurisdiction and business. Do not expose the current demo write APIs to untrusted users.
+Before offering this as a live multi-tenant service, implement authenticated owner accounts and business membership/authorization; move the SQLite database and locally stored menu photos to durable managed storage and production-safe migrations; add monitoring, backups, and support procedures; integrate a payment provider with signed callbacks; and review GST/invoice configuration for the jurisdiction and business. Do not expose the current demo write APIs to untrusted users.

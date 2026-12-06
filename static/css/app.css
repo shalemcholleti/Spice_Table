@@ -289,3 +289,15 @@ svg{flex:0 0 auto}
 .report-month-select{display:flex;align-items:center;gap:7px;color:#879084;font-size:9px;font-weight:600}.report-month-select select{min-height:30px;padding:5px 25px 5px 8px;border:1px solid #e8eae2;border-radius:7px;background:#fff;color:#526251;font-size:9px}
 
 .occupancy-pill.prebooked { background: #f4ead3; color: #795b21; border: 1px solid #e7d5ac; }
+
+
+.dish-thumb.has-image:before,.dish-thumb.has-image:after{display:none}
+.dish-thumb>img{position:relative;z-index:1;width:100%;height:100%;object-fit:cover}
+.menu-image-field{display:grid;gap:7px}
+.menu-image-field>label:first-child{font-size:12px;font-weight:650;color:#35483b}
+.menu-image-field>label:first-child span,.menu-image-field>small{color:#858b82;font-size:10px;font-weight:450}
+.menu-image-field input[type=file]{width:100%;padding:9px;border:1px solid #e5e7df;border-radius:9px;background:#fafaf7;color:#485349;font-size:12px}
+.menu-image-preview-wrap{display:flex;align-items:center;min-height:0}
+.menu-image-preview-wrap img{width:100%;max-height:150px;object-fit:cover;border:1px solid #ecece6;border-radius:10px}
+.menu-image-preview-wrap img[hidden]{display:none}
+.menu-image-remove{display:flex;align-items:center;gap:7px;color:#8c4f40;font-size:11px}
