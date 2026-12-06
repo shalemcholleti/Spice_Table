@@ -1,13 +1,64 @@
 # SpiceTable
 
-SpiceTable is a Django demo of QR-led restaurant ordering and service operations for multiple food businesses. It demonstrates a guest menu/cart, per-table menu QR, owner order panel, kitchen queue, live estimated wait, occupied/empty tables, table-specific waiter calls, a final GST invoice after service, UPI QR payment reporting, owner confirmation, and post-payment feedback.
+**SpiceTable is a prototype restaurant-service platform built around table QR codes.** Guests browse a restaurant menu, add several dishes to one order, and follow the kitchen’s preparation status. Restaurant staff manage orders, tables, menu availability, expenses, payroll, and customer-retention insights from an owner console.
 
-## Run the demo
+> **Prototype only:** this repository is not production-ready SaaS. Owner APIs are unauthenticated, data is stored in local SQLite for the demo, and the sample UPI IDs ending in `.invalid` cannot receive money. Do not enter real customer, employee, payment, or business data.
 
-Install the pinned packages with `python3 -m pip install -r requirements.txt`, then run `python3 manage.py migrate`, `python3 manage.py seed_demo`, and `python3 manage.py runserver 0.0.0.0:3000`. The application creates `data/spicetable.sqlite3` locally; that file is intentionally ignored by Git. `python3 manage.py test` runs the API behavior tests.
+## Screenshots
 
-Open the owner console at `/`. The sample business switcher contains Juniper & Salt and Chilli & Chai. Open **Tables** to see occupancy, food progress/ETA, waiter requests, and each table’s menu QR, or visit `/menu/juniper-salt/T01/` directly. The guest requests a final invoice after the order is served, then selects cash or UPI QR. UPI transfers are reported by the guest and must be verified by the owner before the order is marked paid; the feedback form appears after that confirmation.
+### Owner console
 
-## Prototype boundary
+![SpiceTable owner dashboard showing live tickets, kitchen activity, service calls, and sales](docs/screenshots/owner-console.png)
 
-This is a functional preview, not a commercial-ready SaaS deployment. The owner console and demo write APIs are intentionally open for demonstration; do not store real customer or restaurant information in this build. SQLite is local demo storage, not a multi-instance production database. Seeded UPI IDs end in `.invalid` and cannot receive funds; a real business must configure its own merchant VPA in Business settings. This demo has no provider callback: customers can report payment and the owner must verify it manually before marking it paid. Before selling this as a live service, add authenticated tenant membership and permissions, durable managed storage and migrations, operational monitoring/backups, a payment provider and signed webhooks for automatic confirmation, and jurisdiction-reviewed GST/invoice configuration. Verify actual restaurant GST rates and invoice requirements with the business's tax adviser.
+### Guest table menu and order tracker
+
+![Guest QR menu showing dishes, a bag/order summary, preparation tracking, and Wi-Fi details](docs/screenshots/guest-table-menu.png)
+
+Screenshots use seeded demo data. The guest-menu image includes a seeded demonstration order so the live order tracker is visible.
+
+## What it demonstrates
+
+- **Table QR ordering:** each active table has its own QR/menu link; guests can add multiple dishes to a bag and place them together.
+- **Kitchen and owner workflows:** tickets move through received, preparing, ready, and served; guests see an estimated wait and can call a waiter for help.
+- **Invoice and payment:** after service the guest can request an itemized GST invoice, then choose cash or UPI. UPI reports require manual owner verification; there is no payment-provider callback.
+- **Table operations:** occupancy, waiter requests, capacity, prebooking, QR links, and soft removal. Removal is blocked while a table has active orders or requests, preserving history.
+- **Menu management:** edit dish information, price, category, dietary/featured flags, and availability; unavailable dishes are hidden from guest ordering.
+- **Business profile:** business name, location, GST, UPI VPA, preparation estimate, and guest Wi-Fi configuration.
+- **Reports:** weekly/monthly paid sales comparisons, best/least-sold items, six-month sales history, operating expenses, prorated staff salaries, repeat customers, and customers without a visit in at least 60 days.
+- **Post-payment records:** confirmed paid orders can be linked to business-specific customer profiles; feedback is collected after payment.
+
+## Run locally
+
+Requirements: Python 3 and the packages in `requirements.txt`.
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 manage.py migrate
+python3 manage.py seed_demo
+python3 manage.py runserver 0.0.0.0:3000
+```
+
+Open `http://127.0.0.1:3000/` for the owner console. A seeded guest menu is available at `http://127.0.0.1:3000/menu/juniper-salt/T01/`. Seed data includes **Juniper & Salt** and **Chilli & Chai**. The local SQLite database is created under `data/` and is ignored by Git.
+
+Run automated tests with:
+
+```bash
+python3 manage.py test tests -v 2
+```
+
+## Project layout
+
+```text
+ordering/             Django models, APIs, URL routes, and migrations
+static/css/app.css    Responsive styles for owner and guest experiences
+static/js/app.js     Owner console, guest menu, and interaction logic
+templates/            Shared application shell and page template
+tests/                API and lifecycle regression tests
+docs/screenshots/     README screenshots captured from the demo preview
+```
+
+The application is a Django-served single-page interface: `static/js/app.js` renders the owner and guest views, while the Django APIs scope menu, table, order, customer, expense, and staff records to a business slug. A route manifest is served from `/manus-routes.json` for the hosting environment.
+
+## Before production use
+
+Before offering this as a live multi-tenant service, implement authenticated owner accounts and business membership/authorization; move to durable managed storage and production-safe migrations; add monitoring, backups, and support procedures; integrate a payment provider with signed callbacks; and review GST/invoice configuration for the jurisdiction and business. Do not expose the current demo write APIs to untrusted users.
