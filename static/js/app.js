@@ -53,6 +53,7 @@
   };
   const titleCase = (value) => String(value || "").replaceAll("_", " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
   const statusClass = (value) => `status-${String(value || "").toLowerCase()}`;
+  const todayServiceLabel = () => `${new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("en-IN")} · TODAY'S SERVICE`;
 
   async function api(path, options = {}) {
     const response = await fetch(path, {
@@ -280,7 +281,7 @@
     const active = orders.filter((order) => ["received", "preparing", "ready"].includes(order.status)).slice(0, 4);
     const callCards = calls.slice(0, 3);
     const action = `<button class="button button-primary" data-action="navigate" data-route="kitchen">Open kitchen screen ${icon("arrow", 16)}</button>`;
-    return `${pageHeading("THURSDAY · TODAY'S SERVICE", `Good evening, ${esc(state.business.name)}.`, "Here's the rhythm of your restaurant right now.", action)}
+    return `${pageHeading(todayServiceLabel(), `Good evening, ${esc(state.business.name)}.`, "Here's the rhythm of your restaurant right now.", action)}
       <section class="metric-row">
         <article class="metric-card metric-card-revenue"><div class="metric-top"><span>Today's sales</span><span class="metric-icon">${icon("receipt", 18)}</span></div><strong>${money(summary.today_sales)}</strong><small>From orders placed today</small><div class="metric-sparkline"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
         <article class="metric-card"><div class="metric-top"><span>In the kitchen</span><span class="metric-icon metric-icon-rust">${icon("kitchen", 18)}</span></div><strong>${summary.active_orders}<em> orders</em></strong><small>${summary.active_orders ? "Moving through service" : "A quiet kitchen right now"}</small><div class="metric-footer"><span class="tiny-pulse"></span> Live order flow</div></article>
